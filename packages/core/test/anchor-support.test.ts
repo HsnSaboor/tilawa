@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { supportedWord } from "../src/index.js";
+import { createTracker, loadReferenceIndex, supportedWord } from "../src/index.js";
+import type { PositionEvent, ReferenceAssetV3, WordRef } from "../src/index.js";
+import { syntheticFixture, withPosteriors } from "../src/fixtures/index.js";
 import type { AlignmentOp } from "../src/align.js";
 
 /** Words of four phonemes each, so a path's refAt maps to a word by integer division. */
@@ -29,4 +32,32 @@ describe("supportedWord", () => {
     const path = [match(0), match(1), del(2)];
     expect(supportedWord(path, 8, wordAt, 0)).toBe(2);
   });
+});
+
+const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3);
+const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
+const find = (r: WordRef) => index.words.find((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word)!;
+
+/** The words reported as the anchor when a take recites `from`..`to` with `cut` dropped out. */
+function anchors(from: WordRef, to: WordRef, cut: WordRef): WordRef[] {
+	const base = find(from).start;
+	const fixture = syntheticFixture(index, {
+		id: "skip-s1-w3",
+		from,
+		to,
+		edits: [{ kind: "del", at: find(cut).start - base, count: find(cut).end - find(cut).start }],
+		chunkSize: 1,
+	});
+	const tracker = createTracker(index, { mode: "memorization", passage: { from: w(1, 1, 1), to: w(1, 7, 7) } });
+	const events = [...fixture.evidence.flatMap((e) => tracker.push(withPosteriors(index, e))), ...tracker.end()];
+	return events.flatMap((e): WordRef[] => (e.type === "position" && e.state === "locked" ? e.observed.map((c) => c.word) : []));
+}
+
+describe("skipped word anchor", () => {
+	it("never reports the word cut out of the take (owner case skip-s1-w3)", () => {
+		// 1:1:1-2 recited, then 1:1:4. 1:1:4 shares ٱلرَّحـ with 1:1:3, so the local DP consumes its first ر as
+		// a match on 1:1:3 and the cursor used to advance into the word that was never said.
+		const words = anchors(w(1, 1, 1), w(1, 1, 4), w(1, 1, 3));
+		expect(words.some((r) => r.surah === 1 && r.ayah === 1 && r.word === 3)).toBe(false);
+	});
 });

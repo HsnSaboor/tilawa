@@ -1330,7 +1330,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
    * reads only what was heard in the word, so a lock and the run that follows it judge a word alike, wherever the
    * pushes fall.
    */
-  const fitsElsewhere = (wi: number, heard: string, misheard: boolean) => {
+  const fitsElsewhere = (wi: number, heard: string, misheard: boolean, shared = false) => {
     if (!heard) return false;
     const fit = (start: number) => {
       const f = growingFit(index.phonemes, start, Math.min(index.phonemes.length, start + 2 * heard.length + 2));
@@ -1338,7 +1338,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       return f.cost();
     };
     const own = fit(index.words[wi].start);
-    if (own === null || (misheard && own === 0)) return false;
+    // `shared`: a perfect fit of a short brush is no proof either - a later word shares that opening.
+    if (own === null || (!shared && misheard && own === 0)) return false;
     const end = ayahEndOf(wi);
     let last = end < index.words.length && index.words[end].surah === index.words[wi].surah ? spoken(end) : -1;
     if (last < 0) last = end - 1;
@@ -1733,9 +1734,13 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
    * as well (`fitsElsewhere`), and fewer than `RIVAL_MATCHES` of its phonemes (all of a shorter word's) were heard as
    * written.
    */
-  const contested = (wi: number, pos: LocalPosition) =>
-    rivalHold && pos.wordMatches < Math.min(RIVAL_MATCHES, index.words[wi].end - index.words[wi].start) && wordHeard.word === wi &&
-    fitsElsewhere(wi, wordHeard.heard, true);
+  const contested = (wi: number, pos: LocalPosition) => {
+    if (!rivalHold || wordHeard.word !== wi) return false;
+    // Memorization holds on a shared opening too: the passage names what comes next, so a later word that fits the
+    // brush as well is a real rival, not a coincidence of free tracking.
+    if (memorization) return fitsElsewhere(wi, wordHeard.heard, true, true);
+    return pos.wordMatches < Math.min(RIVAL_MATCHES, index.words[wi].end - index.words[wi].start) && fitsElsewhere(wi, wordHeard.heard, true);
+  };
 
   /** The local search's position as an event, or null when its word and run start haven't changed. */
   const localEvent = (shortlist: TraceCandidate[]): PositionEvent | null => {
@@ -1769,7 +1774,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // waits for its own evidence while the search is still inside it. Meanwhile the word before it, if the run has gone
     // past it without showing it and heard it as a visit counts a word read (`ADVANCE_MATCHES`), shows on its own: no
     // word that was heard is kept dark, and none shows with the next one. A word the path left out whole stays dark.
-    if (later && !opensAyah(at) && pos.offset < index.words[at].end && (unconfirmed(at, pos) || contested(at, pos))) {
+    if (later && !opensAyah(at) && (memorization || pos.offset < index.words[at].end) && (unconfirmed(at, pos) || contested(at, pos))) {
       const before = spokenStep(at, -1);
       if (before < 0 || refOrder(ref(before), prev.word) <= 0) return null;
       if (pos.previousMatches < Math.min(ADVANCE_MATCHES, index.words[before].end - index.words[before].start)) return null;
