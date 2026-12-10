@@ -650,6 +650,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
    * a lock, those its path placed there).
    */
   let wordHeard = { word: -1, heard: "" };
+  /** A word held back for a shared opening: what was heard in it, and the event it would have shown. */
+  let heldWord: { wi: number; heard: string; candidate: PositionCandidate } | null = null;
   /** Every phoneme until the first lock, untrimmed, so a first-lock veto can see back to the speech onset. */
   let raw = "";
   let rawConf: number[] = [];
@@ -1321,6 +1323,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
   /** An observed phoneme's frames and decoder confidence, by its index in the observed string. */
   const observedAt: HeardAt = (j) => (observedFrames[j] ? { ...observedFrames[j], conf: observedConf[j] } : undefined);
+  /** Cost of `heard` as the opening of word `wi`, growing from its first phoneme; null when it cannot fit. */
+  const openingCost = (wi: number, heard: string): number | null => {
+    if (wi < 0 || !heard) return null;
+    const start = index.words[wi].start;
+    const f = growingFit(index.phonemes, start, Math.min(index.phonemes.length, start + 2 * heard.length + 2));
+    for (const p of heard) f.push(p);
+    return f.cost();
+  };
   /**
    * refinements.consonantConfirm, refinements.rivalHold: phonemes `heard` in word `wi` fit the opening of a word a
    * skip forward from it lands on (a later word of its ayah, or the next ayah's first word; with `passageWindow`, none
@@ -1746,6 +1756,33 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const localEvent = (shortlist: TraceCandidate[]): PositionEvent | null => {
     const pos = local!.position();
     const at = index.wordAt(pos.offset - 1);
+    // A held word is owed an event: a hold delays the anchor, it never drops a word that was recited. Once
+    // the run has moved past it, show it unless the next word reads as a landing and explains the brush better.
+    if (heldWord) {
+      if (wordHeard.word === heldWord.wi) heldWord.heard = wordHeard.heard;
+      if (at > heldWord.wi) {
+        const own = openingCost(heldWord.wi, heldWord.heard);
+        const next = openingCost(spokenStep(heldWord.wi, 1), heldWord.heard);
+        // The next word takes the brush only when it reads as a landing (CONFIRM_COST per phoneme) and beats
+        // this word's own reading: a noisy take fits neither word well, and the word that was said must show.
+        const owed = own !== null && !(next !== null && next <= CONFIRM_COST * UNIT * heldWord.heard.length && next < own);
+        const candidate = heldWord.candidate;
+        heldWord = null;
+        if (owed) {
+          const event: PositionEvent = {
+            type: "position",
+            v: EVENT_SCHEMA_VERSION,
+            timeMs: lastFrame * (frameMs ?? 0),
+            referenceVersion: index.version,
+            expected: expectedFor(candidate.word),
+            observed: [candidate],
+            state: "locked",
+          };
+          emittedSinceLock = true;
+          return emit(event, (from) => quietTrace(from, "locked"));
+        }
+      } else if (at < heldWord.wi) heldWord = null;
+    }
     // refinements.declaredStart: while the take's speech may still be another ayah's opening, the declared opening's
     // words show only as far as every rival in play shares them.
     const shown = Math.min(at, openingContest ? openingContest.shows : Infinity);
@@ -1775,6 +1812,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // past it without showing it and heard it as a visit counts a word read (`ADVANCE_MATCHES`), shows on its own: no
     // word that was heard is kept dark, and none shows with the next one. A word the path left out whole stays dark.
     if (later && !opensAyah(at) && (memorization || pos.offset < index.words[at].end) && (unconfirmed(at, pos) || contested(at, pos))) {
+      if (memorization) heldWord = { wi: at, heard: wordHeard.heard, candidate };
       const before = spokenStep(at, -1);
       if (before < 0 || refOrder(ref(before), prev.word) <= 0) return null;
       if (pos.previousMatches < Math.min(ADVANCE_MATCHES, index.words[before].end - index.words[before].start)) return null;
