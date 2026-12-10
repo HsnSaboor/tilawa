@@ -1752,6 +1752,30 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return pos.wordMatches < Math.min(RIVAL_MATCHES, index.words[wi].end - index.words[wi].start) && fitsElsewhere(wi, wordHeard.heard, true);
   };
 
+  /**
+   * The event a held word is owed, if it was the word after all: it shows unless the next word reads as a landing
+   * (`CONFIRM_COST` per phoneme) and explains the heard brush better than it does. At the end of a take there is no
+   * rival continuation to wait for, so the same decision is made on the evidence heard so far.
+   */
+  const releaseHeld = (): PositionEvent | null => {
+    if (!heldWord) return null;
+    const { wi, heard, candidate } = heldWord;
+    heldWord = null;
+    const own = openingCost(wi, heard);
+    const next = openingCost(spokenStep(wi, 1), heard);
+    // A noisy take fits neither word well, and the word that was said must show.
+    if (own === null || (next !== null && next <= CONFIRM_COST * UNIT * heard.length && next < own)) return null;
+    return {
+      type: "position",
+      v: EVENT_SCHEMA_VERSION,
+      timeMs: lastFrame * (frameMs ?? 0),
+      referenceVersion: index.version,
+      expected: expectedFor(candidate.word),
+      observed: [candidate],
+      state: "locked",
+    };
+  };
+
   /** The local search's position as an event, or null when its word and run start haven't changed. */
   const localEvent = (shortlist: TraceCandidate[]): PositionEvent | null => {
     const pos = local!.position();
@@ -1761,23 +1785,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     if (heldWord) {
       if (wordHeard.word === heldWord.wi) heldWord.heard = wordHeard.heard;
       if (at > heldWord.wi) {
-        const own = openingCost(heldWord.wi, heldWord.heard);
-        const next = openingCost(spokenStep(heldWord.wi, 1), heldWord.heard);
-        // The next word takes the brush only when it reads as a landing (CONFIRM_COST per phoneme) and beats
-        // this word's own reading: a noisy take fits neither word well, and the word that was said must show.
-        const owed = own !== null && !(next !== null && next <= CONFIRM_COST * UNIT * heldWord.heard.length && next < own);
-        const candidate = heldWord.candidate;
-        heldWord = null;
-        if (owed) {
-          const event: PositionEvent = {
-            type: "position",
-            v: EVENT_SCHEMA_VERSION,
-            timeMs: lastFrame * (frameMs ?? 0),
-            referenceVersion: index.version,
-            expected: expectedFor(candidate.word),
-            observed: [candidate],
-            state: "locked",
-          };
+        const event = releaseHeld();
+        if (event) {
           emittedSinceLock = true;
           return emit(event, (from) => quietTrace(from, "locked"));
         }
@@ -2090,6 +2099,10 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       holding = null;
       return [lostEvent(timeMs, (from) => quietTrace(from, "lost"))];
     }
+    // The take ends while a word is held: nothing can arrive to tell a shared opening apart, so decide on what was
+    // heard. A supported word is reported (exactly once); an unsupported one stays dark.
+    const flushed = releaseHeld();
+    if (flushed) return [flushed];
     // Nothing followed the lock: its event, with the global search's trace, is still the answer.
     if (local && !emittedSinceLock) {
       const e = { ...settled(lockEvent!), timeMs };

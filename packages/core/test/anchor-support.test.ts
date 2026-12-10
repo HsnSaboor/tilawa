@@ -66,6 +66,19 @@ describe("skipped word anchor", () => {
 describe("held word release", () => {
 	const v2 = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v2.json", import.meta.url), "utf8")) as ReferenceAsset);
 
+	it("reports a held word once when the take ends before the next word arrives", () => {
+		// 1:1:1-2 and the shared opening of 1:1:3, then the stream stops: 1:1:4 opens the same way, but no rival
+		// continuation can arrive any more, so the held word is decided on what was heard.
+		const from = w(1, 1, 1);
+		const fixture = syntheticFixture(index, { id: "held-end", from, to: w(1, 1, 3), chunkSize: 1 });
+		const base = find(from).start;
+		const keep = find(w(1, 1, 3)).start - base + 3; // through the رaح 1:1:4 shares
+		const tracker = createTracker(index, { mode: "memorization", passage: { from: w(1, 1, 1), to: w(1, 7, 7) } });
+		const events = [...fixture.evidence.slice(0, keep).flatMap((e) => tracker.push(withPosteriors(index, e))), ...tracker.end()];
+		const words = events.flatMap((e) => (e.type === "position" ? e.observed.map((c) => c.word) : []));
+		expect(words.filter((r) => r.surah === 1 && r.ayah === 1 && r.word === 3)).toHaveLength(1);
+	});
+
 	it("re-locks a word held for a shared opening once the next word tells them apart", () => {
 		// A real take (tlog row 536) recites 100:3:2 with the next word sharing its opening. The hold delays the
 		// anchor; it must never drop the word that was said.
