@@ -519,6 +519,25 @@ export function trackerInput(evidence: PhonemeEvidence): PhonemeEvidence {
 /** The live session and lab replay first search on the same one-second grid. */
 export const TRACKER_ACQUIRE_MS = 1000;
 
+/**
+ * The last reference word an alignment path heard something of. A word whose path segment is all deletions was never
+ * recited, though the span end (which trailing deletions still extend) reaches it, so it cannot be the observed
+ * anchor. `fallback` answers a path with no heard reference phoneme at all.
+ */
+export function supportedWord(
+  path: readonly AlignmentOp[],
+  offset: number,
+  wordAt: (phoneme: number) => number,
+  fallback: number,
+): number {
+  let supported = -1;
+  for (const o of path) {
+    if (o.op === "del" || o.op === "ins") continue;
+    supported = wordAt(offset + o.refAt);
+  }
+  return supported >= 0 ? supported : fallback;
+}
+
 export function createTracker(index: ReferenceIndex, options: TrackerOptions = {}): Tracker {
   const maxGramOccurrences = options.maxGramOccurrences ?? 5000;
   const maxCandidates = options.maxCandidates ?? 64;
@@ -831,6 +850,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
 
   const firstWord = (m: Match) => index.wordAt(m.offset);
   const lastWord = (m: Match) => index.wordAt(m.offset + Math.max(0, m.length - 1));
+  const lockWordFromPath = (m: Match) => supportedWord(m.path, m.offset, index.wordAt, lastWord(m));
 
   const toCandidate = (m: Match, confidence: number): PositionCandidate => {
     const end = ref(lockWord(m, observedAt));
@@ -1033,8 +1053,13 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         const t = terms(c);
         return t.fit * t.separation;
       };
+      // The span bound locates a candidate; at the declared passage's first word it is not evidence of the word itself,
+      // which the passage already names, so a one-word span there may lock (issue #71).
       const enough =
-        n >= minPhonemes && top !== undefined && lastWord(top.m) - firstWord(top.m) + 1 >= minWords && confidence(top) >= minLockConfidence;
+        n >= minPhonemes &&
+        top !== undefined &&
+        (lastWord(top.m) - firstWord(top.m) + 1 >= minWords || firstWord(top.m) === passage?.from) &&
+        confidence(top) >= minLockConfidence;
       const state: TrackerState = !top ? "lost" : !separated ? "ambiguous" : !enough ? "acquiring" : "locked";
       // Ambiguous lists every candidate within the margin of the best; otherwise only the best.
       const shown = !top ? [] : separated ? [top] : pool.filter((c) => c.score - top.score < required);
@@ -1342,7 +1367,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
    * (`consonantConfirm`), and four of its phonemes if what was heard of it is not all as written (`rivalHold`).
    */
   const lockWord = (m: Match, heardAt: HeardAt): number => {
-    const last = lastWord(m);
+    const last = lockWordFromPath(m);
     const before = spokenStep(last, -1);
     if ((consonantConfirm || rivalHold) && before >= firstWord(m) && !opensAyah(last) && m.offset + m.length < index.words[last].end) {
       const { matches, consonants, weak } = lockEntry(m, heardAt);
