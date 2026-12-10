@@ -46,6 +46,14 @@ describe("declared passage", () => {
     expect(firstLock(other)).toMatchObject({ surah: 2, ayah: 255 });
   });
 
+  it("shows the passage's first word as the first anchor, not only its second", () => {
+    // A long first word locks as a one-word span: the two-word minimum locates a candidate, it is not evidence
+    // that the passage's own first word was said. Yasin's opening is 12 phonemes, past the 10-phoneme minimum.
+    const passage = { from: w(2, 36, 1), to: last(index, 2, 36) };
+    const p = positions(passage.from, passage.from, { passage, refinements: { declaredStart: false } });
+    expect(firstLock(p)).toEqual(passage.from);
+  });
+
   it("still follows a reciter who clearly recites outside the passage", () => {
     const p = positions(w(2, 255, 1), w(2, 255, 12), { passage: { from: w(2, 1, 1), to: last(index, 2, 5) } });
     expect(firstLock(p)).toMatchObject({ surah: 2, ayah: 255 });
