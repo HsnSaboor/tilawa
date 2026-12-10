@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createTracker, loadReferenceIndex, supportedWord } from "../src/index.js";
-import type { PositionEvent, ReferenceAssetV3, WordRef } from "../src/index.js";
+import type { PositionEvent, ReferenceAsset, ReferenceAssetV3, WordRef } from "../src/index.js";
 import { syntheticFixture, withPosteriors } from "../src/fixtures/index.js";
+import type { Fixture } from "../src/fixtures/index.js";
 import type { AlignmentOp } from "../src/align.js";
 
 /** Words of four phonemes each, so a path's refAt maps to a word by integer division. */
@@ -59,5 +60,22 @@ describe("skipped word anchor", () => {
 		// a match on 1:1:3 and the cursor used to advance into the word that was never said.
 		const words = anchors(w(1, 1, 1), w(1, 1, 4), w(1, 1, 3));
 		expect(words.some((r) => r.surah === 1 && r.ayah === 1 && r.word === 3)).toBe(false);
+	});
+});
+
+describe("held word release", () => {
+	const v2 = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v2.json", import.meta.url), "utf8")) as ReferenceAsset);
+
+	it("re-locks a word held for a shared opening once the next word tells them apart", () => {
+		// A real take (tlog row 536) recites 100:3:2 with the next word sharing its opening. The hold delays the
+		// anchor; it must never drop the word that was said.
+		const fixture = JSON.parse(
+			readFileSync(new URL("./fixtures/tlog/tlog-clean-00000-of-00411-536.json", import.meta.url), "utf8"),
+		) as Fixture;
+		const span = fixture.expect!.span!;
+		const tracker = createTracker(v2, { mode: "memorization", passage: { from: span.start, to: span.end } });
+		const events = [...fixture.evidence.flatMap((e) => tracker.push(e)), ...tracker.end()];
+		const words = events.flatMap((e) => (e.type === "position" && e.state === "locked" ? e.observed.map((c) => c.word) : []));
+		expect(words.some((r) => r.surah === 100 && r.ayah === 3 && r.word === 2)).toBe(true);
 	});
 });
