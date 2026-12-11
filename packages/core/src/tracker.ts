@@ -1787,22 +1787,33 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   /**
-   * The event a held word is owed, if it was the word after all: a word shows only once the run has heard the whole of
-   * it (every reference phoneme matched or substituted, not deleted), and unless the next word reads as a landing
-   * (`CONFIRM_COST` per phoneme) and explains the heard brush better than it does. At the end of a take there is no
-   * rival continuation to wait for, so the same decision is made on the evidence heard so far.
+   * The event a held word is owed, if it was the word after all: a word shows once the run has heard the whole of it,
+   * or once what it heard reaches the word's end and fits it there (a decoder slip must not drop a recited word), and
+   * unless the next word reads as a landing (`CONFIRM_COST` per phoneme) and explains an opening-shaped brush better
+   * than it does. At the end of a take there is no rival continuation to wait for, so the landing rule decides on the
+   * evidence heard so far.
    */
   const releaseHeld = (atEnd = false): PositionEvent | null => {
     if (!heldWord) return null;
     const { wi, heard, covered, candidate } = heldWord;
     heldWord = null;
-    // An opening shared with the next word, or a tail the path only deleted, never names the word: the anchor must
-    // have acoustic support for the whole of it. (At the end of a take the clip may have cut the word short.)
-    if (!atEnd && covered < index.words[wi].end - index.words[wi].start) return null;
+    const len = index.words[wi].end - index.words[wi].start;
+    const whole = covered >= len;
+    // What was heard reaches the word's end and fits it there: the word was said, even if the decoder dropped a
+    // phoneme or two on the way. An opening shared with the next word never reaches the end, so it stays out.
+    const ending = whole || covered < 2 ? null : alignSubstring(index.phonemes, index.words[wi].start, index.words[wi].end, heard, () => true);
+    // The brush must reach the word's end and be more than a last phoneme or two: a shared opening that wanders
+    // onto the end of a short word is not the word.
+    const reachesEnd = !!ending && ending.end === index.words[wi].end && ending.cost <= UNIT && (ending.end - ending.start >= 3 || covered >= len - 1);
+    // A word is named only with support for the whole of it: an opening shared with the next word is a prefix and
+    // never reaches the end, and a tail the path only deleted is not heard. (At the end of a take the clip may have
+    // cut the word short, so the landing rule decides there.)
+    if (!atEnd && !reachesEnd) return null;
     const own = openingCost(wi, heard);
     const next = openingCost(spokenStep(wi, 1), heard);
-    // A noisy take fits neither word well, and the word that was said must show.
-    if (own === null || (next !== null && next <= CONFIRM_COST * UNIT * heard.length && next < own)) return null;
+    // A noisy take fits neither word well, and the word that was said must show. A brush that reaches the word's end
+    // is not an opening, so the landing rule (which prefers the next word's opening) does not judge it.
+    if (own === null || (!reachesEnd && next !== null && next <= CONFIRM_COST * UNIT * heard.length && next < own)) return null;
     return {
       type: "position",
       v: EVENT_SCHEMA_VERSION,
