@@ -53,6 +53,13 @@ export interface TrackerOptions {
    */
   passage?: { from: WordRef; to: WordRef };
   /**
+   * Memorization, with a declared passage: the word the take starts at, for a reciter already reading there (an app
+   * that switched pages after a jump). The local run begins after that word and the word is not reported as a lock -
+   * no event names it before it is recited - so the words that follow it are tracked in order instead of being
+   * acquired from the passage's opening. It must be inside the passage.
+   */
+  start?: WordRef;
+  /**
    * Once locked, a distant location must hold a global lock for this many consecutive observed phonemes before the
    * tracker jumps there. Default 8.
    */
@@ -581,6 +588,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const memorization = options.mode === "memorization";
   const wordAt = (r: WordRef) => index.words.findIndex((w) => w.surah === r.surah && w.ayah === r.ayah && w.word === r.word);
   const passage = options.passage && { from: wordAt(options.passage.from), to: wordAt(options.passage.to) };
+  const startWord = options.start ? wordAt(options.start) : -1;
   const refine = options.refinements ?? {};
   const declaredStart = memorization && refine.declaredStart !== false;
   const declaredLeadIn = declaredStart && refine.declaredLeadIn !== false;
@@ -2752,6 +2760,24 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const c = event.state === "locked" ? event.observed[0] : undefined;
     if (!c) return;
     for (let wi = wordOf(c.span.start); wi >= 0 && wi <= wordOf(c.word); wi = spokenStep(wi, 1)) contest.lit.add(wi);
+  }
+
+  // An app that switched pages after a jump starts the take where the reciter already is: begin the local run after
+  // that word (inside the passage) without showing it. The internal event keeps the run's bookkeeping valid; it is
+  // `acquiring`, so nothing paints it and no lock is claimed.
+  if (startWord >= 0 && passage && startWord >= passage.from && startWord <= passage.to) {
+    const word = index.words[startWord];
+    startLocal({ offset: word.start, length: word.end - word.start, cost: 0, per: 0, votes: 0, path: [] });
+    last = {
+      type: "position",
+      v: EVENT_SCHEMA_VERSION,
+      timeMs: 0,
+      referenceVersion: index.version,
+      expected: ref(startWord),
+      observed: [{ word: ref(startWord), span: { start: ref(startWord), end: ref(startWord) }, confidence: 0, cost: 0, per: 0 }],
+      state: "acquiring",
+    };
+    emittedSinceLock = true;
   }
 
   return {
