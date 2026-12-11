@@ -299,6 +299,12 @@ const LEAD_AYAHS = NEAR_AYAHS;
 const WEAK_LAG = 8;
 /** A new local run shows once its last this many phonemes cost at most `CONFIRM_COST` plain edits each on average. */
 const CONFIRM = 3;
+/**
+ * A held word is decided after this much audio, or this many phonemes, with no new evidence: waiting for the next
+ * word (or the end of the take) leaves the word unpainted for as long as the reciter stays on it or goes silent.
+ */
+const HOLD_BUDGET_MS = 1500;
+const HOLD_BUDGET_PHONEMES = 12;
 const CONFIRM_COST = 0.34;
 /**
  * A reciter who goes back to a word they skipped: the tail of what they say may spell the whole of an earlier word.
@@ -631,6 +637,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let withPosteriors = false;
   let frameMs: number | null = null;
   let lastFrame = 0;
+  /** Phonemes observed so far, never trimmed: a held word's wait is measured against it. */
+  let heardPhonemes = 0;
   let last: PositionEvent | null = null;
   /** Set once locked: from then on the tracker follows the reciter locally, phoneme by phoneme. */
   let local: LocalSearch | null = null;
@@ -687,7 +695,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
    */
   let wordHeard = { word: -1, heard: "" };
   /** A word held back for a shared opening: what was heard in it, and the event it would have shown. */
-  let heldWord: { wi: number; heard: string; covered: number; candidate: PositionCandidate } | null = null;
+  let heldWord: { wi: number; heard: string; covered: number; candidate: PositionCandidate; frame: number; phonemes: number } | null = null;
   /** Every word a locked event has named: a word already shown is never re-opened by a resume. */
   const shownWords = new Set<number>();
   /** The latest observed phonemes, kept past the search's own trimming so a resume can be spelled out. */
@@ -1057,6 +1065,20 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return a ? a.cost : Infinity;
   };
 
+  /**
+   * Whether a match heard the whole of word `wi`: every reference phoneme of it consumed as a match or a
+   * substitution. A shared opening is a prefix, and a deleted phoneme (or a tail the path only deleted) is not
+   * heard, so neither counts. A one-word span that passes this is evidence of that word alone.
+   */
+  const heardWholeWord = (m: Match, wi: number): boolean => {
+    const w = index.words[wi];
+    if (!w || w.end <= w.start) return false;
+    const heard = new Set<number>();
+    for (const o of m.path) if (o.op === "match" || o.op === "sub") heard.add(m.offset + o.refAt);
+    for (let r = w.start; r < w.end; r++) if (!heard.has(r)) return false;
+    return true;
+  };
+
   /** Global search over the observed phonemes: the event it supports, the lock if any, and its trace. */
   const assess = () => {
     const frames = posteriors;
@@ -1095,12 +1117,17 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         const t = terms(c);
         return t.fit * t.separation;
       };
-      // The span bound locates a candidate; at the declared passage's first word it is not evidence of the word itself,
-      // which the passage already names, so a one-word span there may lock (issue #71).
+      // The span bound locates a candidate; it is not evidence of the words inside it. At the declared passage's
+      // first word it is not evidence of that word either, which the passage already names (issue #71), and a
+      // one-word span that heard the whole word is evidence of that word alone. Both may lock; everywhere else two
+      // span words are still required (the search bounds elsewhere keep `minWords`).
+      const oneWordHeard = (m: Match) =>
+        passage !== undefined && lastWord(m) === firstWord(m) && firstWord(m) >= passage.from && lastWord(m) <= passage.to &&
+        heardWholeWord(m, firstWord(m));
       const enough =
         n >= minPhonemes &&
         top !== undefined &&
-        (lastWord(top.m) - firstWord(top.m) + 1 >= minWords || firstWord(top.m) === passage?.from) &&
+        (lastWord(top.m) - firstWord(top.m) + 1 >= minWords || firstWord(top.m) === passage?.from || oneWordHeard(top.m)) &&
         confidence(top) >= minLockConfidence;
       const state: TrackerState = !top ? "lost" : !separated ? "ambiguous" : !enough ? "acquiring" : "locked";
       // Ambiguous lists every candidate within the margin of the best; otherwise only the best.
@@ -1226,6 +1253,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       for (let i = 0; i < ph.p.length; i++) rawConf.push(ph.conf);
     }
     lastFrame = Math.max(lastFrame, ph.end + 1);
+    heardPhonemes += ph.p.length;
     if (excursion) {
       excursion.phones += ph.p;
       if (excursion.phones.length > 480) {
@@ -1833,6 +1861,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     };
   };
 
+  /** The held word has waited out its budget without new evidence: decide it instead of waiting for the next word. */
+  const holdDue = () =>
+    !!heldWord &&
+    ((lastFrame - heldWord.frame) * (frameMs ?? 0) >= HOLD_BUDGET_MS || heardPhonemes - heldWord.phonemes >= HOLD_BUDGET_PHONEMES);
+
   /**
    * A word the reciter goes back to after skipping it. The tail just heard is best explained by the whole of an
    * earlier passage word the run has passed - every reference phoneme matched or substituted, in order - and no
@@ -1926,6 +1959,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
           emittedSinceLock = true;
           return emit(event, (from) => quietTrace(from, "locked"));
         }
+      } else if (holdDue()) {
+        // Bounded wait: after the budget the word is decided on what was heard, with the same whole-word support
+        // rule as any release (a shared opening or a deleted tail is never named). An unsupported one stays dark.
+        const event = releaseHeld();
+        if (event) {
+          emittedSinceLock = true;
+          return emit(event, (from) => quietTrace(from, "locked"));
+        }
       }
     }
     // refinements.declaredStart: while the take's speech may still be another ayah's opening, the declared opening's
@@ -1957,7 +1998,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // past it without showing it and heard it as a visit counts a word read (`ADVANCE_MATCHES`), shows on its own: no
     // word that was heard is kept dark, and none shows with the next one. A word the path left out whole stays dark.
     if (later && !opensAyah(at) && (memorization || pos.offset < index.words[at].end) && (unconfirmed(at, pos) || contested(at, pos))) {
-      if (memorization) heldWord = { wi: at, heard: wordHeard.heard, covered: pos.wordCovered, candidate };
+      if (memorization) heldWord = { wi: at, heard: wordHeard.heard, covered: pos.wordCovered, candidate, frame: lastFrame, phonemes: heardPhonemes };
       const before = spokenStep(at, -1);
       if (before < 0 || refOrder(ref(before), prev.word) <= 0) return null;
       if (pos.previousMatches < Math.min(ADVANCE_MATCHES, index.words[before].end - index.words[before].start)) return null;
@@ -1967,7 +2008,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // enter it, so a skipped word's opening (the next word's first sounds) or a tail the path deleted would otherwise
     // name a word that was never said. Until the whole word is heard it waits, and the run leaving it decides.
     if (memorization && shown >= 0 && pos.wordCovered < index.words[shown].end - index.words[shown].start) {
-      if (!heldWord || heldWord.wi !== shown) heldWord = { wi: shown, heard: wordHeard.heard, covered: pos.wordCovered, candidate };
+      if (!heldWord || heldWord.wi !== shown) heldWord = { wi: shown, heard: wordHeard.heard, covered: pos.wordCovered, candidate, frame: lastFrame, phonemes: heardPhonemes };
       else heldWord.covered = Math.max(heldWord.covered, pos.wordCovered);
       const before = spokenStep(shown, -1);
       if (before < 0 || refOrder(ref(before), prev.word) <= 0) return null;
@@ -2167,6 +2208,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
           startLocal(pending.m);
         } else if (!pending && a.event.state === "lost" && pos.recentCost > maxCost && observed.length >= LOST_AFTER) {
           // Nothing has committed elsewhere. Keep this anchor until the search locks off it, or the session ends.
+          // A held word cannot be decided by the local run once the anchor is held: decide it now on its budget.
+          if (holdDue()) {
+            const decided = releaseHeld();
+            if (decided) events.push(decided);
+          }
           events.push(beginHold());
           continue;
         }
