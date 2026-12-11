@@ -43,6 +43,13 @@ export interface SessionPolicy {
    * defaults or a {@link PronunciationConfig} to filter classes or tune thresholds. Default `false`.
    */
   pronunciation?: boolean | PronunciationConfig;
+  /**
+   * Memorization, with a declared passage: the word the take starts at, for a reciter already reading there - an app
+   * that switched pages after a jump opens the destination session at the word the jump was detected on. The tracker
+   * begins after that word and does not report it, so the words that follow are tracked in order instead of being
+   * re-acquired from the passage's opening. It must be inside the declared passage.
+   */
+  startAt?: WordRef;
 }
 
 export type { PronunciationConfig };
@@ -121,7 +128,11 @@ export function createEngine(options: EngineOptions): Engine {
   }
 
   function start(mode: Session["mode"], passage: Session["passage"], policy: SessionPolicy = {}): Session {
-    const trackerOptions = { mode, phrases, acquireMs: TRACKER_ACQUIRE_MS, refinements: policy.refinements, ...(passage && { passage }) };
+    const trackerOptions = {
+      mode, phrases, acquireMs: TRACKER_ACQUIRE_MS, refinements: policy.refinements,
+      ...(passage && { passage }),
+      ...(policy.startAt && { start: policy.startAt }),
+    };
     const tracker = createTracker(index, trackerOptions);
     const recordLegacyGaps = options.recordEvidence && !index.boundary;
     const checkerOptions = {
