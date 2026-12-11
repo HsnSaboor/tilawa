@@ -2865,6 +2865,19 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
         continue;
       }
       trackerLocked = true;
+      // The tracker heard a word that was still open as an omission (the reader went back and said it): the skip was
+      // recovered, so it ends `resolved` - never green - and is not judged again. A wrong word is not cleared here:
+      // saying it again does not make it right.
+      for (const c of p.observed) {
+        const wi = wordIndex(c.word);
+        const o = open.get(wi);
+        if (!o) continue;
+        // A skip recovered, not a wrong word repeated: only an omission is cleared by hearing the word again.
+        if (o.issue.cls !== "omitted_word" && o.issue.cls !== "skipped_passage") continue;
+        open.delete(wi);
+        decided.add(wi);
+        out.push(event(o, "resolved"));
+      }
       const start = wordIndex(p.observed[0].span.start);
       const end = wordIndex(p.observed[0].word);
       if (latched && !passage) {
