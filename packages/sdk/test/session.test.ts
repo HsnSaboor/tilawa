@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadReferenceIndex } from "@tilawa/core";
-import type { CheckerEvent, EngineEvent, PhraseAsset, ReferenceAsset, WordRef } from "@tilawa/core";
+import type { CheckerEvent, EngineEvent, PhraseAsset, PositionEvent, ReferenceAsset, WordRef } from "@tilawa/core";
 import { syntheticFixture } from "../../core/src/fixtures/index.js";
 import type { Edit } from "../../core/src/fixtures/index.js";
 import { createEngine } from "../src/session.js";
@@ -62,6 +62,29 @@ describe("sessions", () => {
     expect(summary(byDefault.out)).toEqual(["suspected wrong_word 2:255:23", "resolved wrong_word 2:255:23"]);
     expect(byDefault.mistakes).toEqual([]);
     expect(summary(run(true).mistakes)).toEqual(["resolved wrong_word 2:255:23"]);
+  });
+
+  it("open the session after a switch at the word the old one ended on, without re-reporting it", async () => {
+    const e = await engine();
+    const passage = { surah: 2, fromAyah: 255, toAyah: 256 };
+    const words = (out: EngineEvent[]) =>
+      out.filter((x): x is PositionEvent => x.type === "position" && !!x.observed[0]).map((x) => key(x.observed[0]!.word));
+    // The first session hears up to 2:255:5 and drains; the app then opens the destination session at that word.
+    const first = e.startMemorization(passage);
+    const out1: EngineEvent[] = [];
+    const head = syntheticFixture(index, { id: "head", from: w(2, 255, 1), to: w(2, 255, 5), chunkSize: 2 });
+    for (const c of head.evidence) out1.push(...first.pushEvidence(c));
+    out1.push(...first.endEvidence());
+    const anchor = w(2, 255, 5);
+    expect(words(out1)).toContain(key(anchor));
+    // The reciter reads on; the second session starts at the anchor and must not report it again.
+    const second = e.startMemorization(passage, { startAt: anchor });
+    const out2: EngineEvent[] = [];
+    const rest = syntheticFixture(index, { id: "rest", from: w(2, 255, 6), to: w(2, 255, 12), chunkSize: 2 });
+    for (const c of rest.evidence) out2.push(...second.pushEvidence(c));
+    out2.push(...second.endEvidence());
+    expect(words(out2)).not.toContain(key(anchor));
+    expect(words(out2)).toContain(key(w(2, 255, 6)));
   });
 
   it("give the same events however the evidence is chunked", async () => {
