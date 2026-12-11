@@ -1175,7 +1175,11 @@ export function createChecker(index: ReferenceIndex, options: CheckerOptions = {
       const margin = absenceMargin(frames, idOf, [leftWords, wordPhones(ayahFirst[a], ayahLast[a]), rightWords], 1, leftSpan.frameFrom, rightTo);
       ledgerDone.add(a);
       if (margin === null || margin < PHRASE_SWITCH) continue;
-      const wi = ayahFirst[a];
+      // The issue starts where the reading was left off, not at the ayah's first word: words the run already locked
+      // (or the alignment already read) were recited, and an excursion back over them must not accuse them.
+      const coveredTo = Math.max(lockedAyah.get(a)?.wordTo ?? -1, readAyah.get(a)?.wordTo ?? -1);
+      const wi = Math.max(ayahFirst[a], coveredTo + 1);
+      if (wi > ayahLast[a]) continue;
       if (decided.has(wi) || heldSlot(wi) || overlapsConfirmedSkip(wi, ayahLast[a])) continue;
       const openIssue = open.get(wi);
       if (openIssue && openIssue.issue.cls !== "wrong_word" && openIssue.issue.cls !== "omitted_word") {
