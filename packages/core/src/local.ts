@@ -46,6 +46,12 @@ export interface LocalPosition {
    * `countMatches`).
    */
   previousMatches: number;
+  /**
+   * Phonemes of the current word heard at all (matched or substituted, not deleted) along the best path, counted from
+   * that word's start. A word is only supported when this reaches its length: an opening shared with the next word, or
+   * a tail the path deleted, leaves it short.
+   */
+  wordCovered: number;
 }
 
 /** What the search counts beyond its position, and where a declared passage bounds it. */
@@ -83,9 +89,10 @@ export interface LocalSearch {
  */
 export function createLocalSearch(
   index: ReferenceIndex,
-  start: Omit<LocalPosition, "recentCost" | "stepCost" | "wordMatches" | "consonantMatches" | "previousMatches"> & {
+  start: Omit<LocalPosition, "recentCost" | "stepCost" | "wordMatches" | "consonantMatches" | "previousMatches" | "wordCovered"> & {
     wordMatches?: number;
     consonantMatches?: number;
+    wordCovered?: number;
   },
   options: LocalSearchOptions = {},
 ): LocalSearch {
@@ -116,6 +123,8 @@ export function createLocalSearch(
   let edits = new Int32Array(0);
   /** Exact matches of each state's current word along its best path (`LocalPosition.wordMatches`). */
   let matches = new Int32Array(0);
+  /** Phonemes of each state's current word heard at all along its best path (`LocalPosition.wordCovered`). */
+  let heard = new Int32Array(0);
   /** Exact consonant matches of each state's current word along its best path (`LocalPosition.consonantMatches`). */
   let consonantHits = new Int32Array(0);
   /** Exact matches of the word before each state's current word along its best path (`LocalPosition.previousMatches`). */
@@ -134,6 +143,7 @@ export function createLocalSearch(
     const o = new Int32Array(c.length);
     const e = new Int32Array(c.length);
     const m = new Int32Array(counting ? c.length : 0);
+    const h = new Int32Array(c.length);
     const q = new Int32Array(consonants ? c.length : 0);
     const r = new Int32Array(consonants ? c.length : 0);
     for (let i = 0; i < c.length; i++) {
@@ -143,6 +153,7 @@ export function createLocalSearch(
         o[i] = origin[old];
         e[i] = edits[old];
         if (counting) m[i] = matches[old];
+        h[i] = heard[old];
         if (consonants) {
           q[i] = consonantHits[old];
           r[i] = previous[old];
@@ -154,6 +165,7 @@ export function createLocalSearch(
     origin = o;
     edits = e;
     matches = m;
+    heard = h;
     consonantHits = q;
     previous = r;
   };
@@ -175,6 +187,7 @@ export function createLocalSearch(
       const o = new Int32Array(n);
       const e = new Int32Array(n);
       const m = new Int32Array(counting ? n : 0);
+      const h = new Int32Array(n);
       const q = new Int32Array(consonants ? n : 0);
       const r = new Int32Array(consonants ? n : 0);
       for (let i = 0; i < n; i++) {
@@ -183,6 +196,7 @@ export function createLocalSearch(
         let bo = origin[i];
         let be = edits[i] + 1;
         let bm = counting ? matches[i] : 0;
+        let bh = heard[i];
         let bq = consonants ? consonantHits[i] : 0;
         let br = consonants ? previous[i] : 0;
         if (i > 0) {
@@ -198,6 +212,7 @@ export function createLocalSearch(
             bo = origin[i - 1];
             be = edits[i - 1] + edit;
             if (counting) bm = (opens ? 0 : matches[i - 1]) + 1 - edit;
+            bh = (opens ? 0 : heard[i - 1]) + 1;
             if (consonants) {
               bq = (opens ? 0 : consonantHits[i - 1]) + hit;
               br = opens ? matches[i - 1] : previous[i - 1];
@@ -213,6 +228,7 @@ export function createLocalSearch(
               bo = from;
               be = edit;
               bm = 1 - edit;
+              bh = 1;
               bq = hit;
               br = 0;
             }
@@ -223,6 +239,7 @@ export function createLocalSearch(
             bo = o[i - 1];
             be = e[i - 1] + 1;
             if (counting) bm = opens ? 0 : m[i - 1];
+            bh = opens ? 0 : h[i - 1];
             if (consonants) {
               bq = opens ? 0 : q[i - 1];
               br = opens ? m[i - 1] : r[i - 1];
@@ -233,6 +250,7 @@ export function createLocalSearch(
         o[i] = bo;
         e[i] = be;
         if (counting) m[i] = bm;
+        h[i] = bh;
         if (consonants) {
           q[i] = bq;
           r[i] = br;
@@ -252,6 +270,7 @@ export function createLocalSearch(
       origin = o;
       edits = e;
       matches = m;
+      heard = h;
       consonantHits = q;
       previous = r;
       best = lo + k;
@@ -263,17 +282,18 @@ export function createLocalSearch(
       return {
         offset: best, origin: origin[i], edits: edits[i], recentCost, stepCost: (recent.at(-1) ?? 0) / UNIT,
         wordMatches: counting ? matches[i] : 0, consonantMatches: consonants ? consonantHits[i] : 0, previousMatches: consonants ? previous[i] : 0,
+        wordCovered: heard[i],
       };
     },
     // Steps replace the arrays rather than writing into them, so a saved state can share them.
-    save: () => ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah, recent: [...recent] }),
+    save: () => ({ lo, cost, origin, edits, matches, heard, consonantHits, previous, best, ayah, recent: [...recent] }),
     restore(state) {
       const s = state as {
-        lo: number; cost: typeof cost; origin: typeof origin; edits: typeof edits; matches: typeof matches;
+        lo: number; cost: typeof cost; origin: typeof origin; edits: typeof edits; matches: typeof matches; heard: typeof heard;
         consonantHits: typeof consonantHits; previous: typeof previous;
         best: number; ayah: number; recent: number[];
       };
-      ({ lo, cost, origin, edits, matches, consonantHits, previous, best, ayah } = s);
+      ({ lo, cost, origin, edits, matches, heard, consonantHits, previous, best, ayah } = s);
       recent.splice(0, recent.length, ...s.recent);
     },
   };
