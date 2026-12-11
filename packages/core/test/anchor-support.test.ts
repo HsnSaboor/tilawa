@@ -83,6 +83,40 @@ describe("skipped word anchor", () => {
 });
 
 describe("held word release", () => {
+	it("still reports a word the decoder heard with its onset missing", () => {
+		// The real takes' commonest slip: the first phoneme (often the hamza) is not decoded, so the word is heard
+		// from its second phoneme to its end (e.g. 1:3:1 heard as رaحمAنi). The hold must release it, not drop it.
+		const from = w(1, 1, 1);
+		const slip = w(1, 3, 1);
+		const fixture = syntheticFixture(index, {
+			id: "onset-slip",
+			from,
+			to: w(1, 4, 3),
+			edits: [{ kind: "del", at: find(slip).start - find(from).start, count: 1 }],
+			chunkSize: 1,
+		});
+		const tracker = createTracker(index, { mode: "memorization", passage: { from: w(1, 1, 1), to: w(1, 7, 9) } });
+		const events = [...fixture.evidence.flatMap((e) => tracker.push(withPosteriors(index, e))), ...tracker.end()];
+		const words = events.flatMap((e): WordRef[] => (e.type === "position" && e.state === "locked" ? e.observed.map((c) => c.word) : []));
+		expect(words.some((r) => same(r, slip))).toBe(true);
+	});
+
+	it("still reports a word the decoder heard with a middle phoneme missing", () => {
+		const from = w(1, 1, 1);
+		const slip = w(1, 6, 1);
+		const fixture = syntheticFixture(index, {
+			id: "middle-slip",
+			from,
+			to: w(1, 6, 3),
+			edits: [{ kind: "del", at: find(slip).start - find(from).start + 3, count: 1 }],
+			chunkSize: 1,
+		});
+		const tracker = createTracker(index, { mode: "memorization", passage: { from: w(1, 1, 1), to: w(1, 7, 9) } });
+		const events = [...fixture.evidence.flatMap((e) => tracker.push(withPosteriors(index, e))), ...tracker.end()];
+		const words = events.flatMap((e): WordRef[] => (e.type === "position" && e.state === "locked" ? e.observed.map((c) => c.word) : []));
+		expect(words.some((r) => same(r, slip))).toBe(true);
+	});
+
 	const v2 = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v2.json", import.meta.url), "utf8")) as ReferenceAsset);
 
 	it("reports a held word once when the take ends before the next word arrives", () => {
