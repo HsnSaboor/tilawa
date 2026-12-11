@@ -39,17 +39,20 @@ const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
 const find = (r: WordRef) => index.words.find((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word)!;
 
-/** The words reported as the anchor when a take recites `from`..`to` with `cut` dropped out. */
-function anchors(from: WordRef, to: WordRef, cut: WordRef): WordRef[] {
+const fmt = (r: WordRef) => `${r.surah}:${r.ayah}:${r.word}`;
+const same = (a: WordRef, b: WordRef) => fmt(a) === fmt(b);
+
+/** The words reported as the anchor when a take recites `from`..`to` with `cut` dropped out (all of them when absent). */
+function anchors(from: WordRef, to: WordRef, cut?: WordRef): WordRef[] {
 	const base = find(from).start;
 	const fixture = syntheticFixture(index, {
-		id: "skip-s1-w3",
+		id: cut ? `skip-${fmt(cut)}` : "clean",
 		from,
 		to,
-		edits: [{ kind: "del", at: find(cut).start - base, count: find(cut).end - find(cut).start }],
+		edits: cut ? [{ kind: "del", at: find(cut).start - base, count: find(cut).end - find(cut).start }] : [],
 		chunkSize: 1,
 	});
-	const tracker = createTracker(index, { mode: "memorization", passage: { from: w(1, 1, 1), to: w(1, 7, 7) } });
+	const tracker = createTracker(index, { mode: "memorization", passage: { from: w(1, 1, 1), to: w(1, 7, 9) } });
 	const events = [...fixture.evidence.flatMap((e) => tracker.push(withPosteriors(index, e))), ...tracker.end()];
 	return events.flatMap((e): WordRef[] => (e.type === "position" && e.state === "locked" ? e.observed.map((c) => c.word) : []));
 }
@@ -61,6 +64,22 @@ describe("skipped word anchor", () => {
 		const words = anchors(w(1, 1, 1), w(1, 1, 4), w(1, 1, 3));
 		expect(words.some((r) => r.surah === 1 && r.ayah === 1 && r.word === 3)).toBe(false);
 	});
+
+	it("still reports every word of a take that recites the whole passage", () => {
+		const words = anchors(w(1, 1, 1), w(1, 7, 9));
+		const fatiha = index.words.filter((x) => x.surah === 1);
+		expect(fatiha.filter((x) => words.some((r) => same(r, x)))).toHaveLength(fatiha.length);
+	});
+
+	// Every word of al-Fatiha cut out of a perfectly decoded take in turn: the next word's opening is heard in its
+	// place, so the cursor enters the skipped word. The anchor must have the whole word's acoustic support, not just
+	// that opening (owner matrix: skip-s1-w5/w7/w9/w11/w13/w15/w17/w19/w21/w25/w27 were all named this way).
+	for (const cut of index.words.filter((x) => x.surah === 1)) {
+		it(`never reports ${cut.surah}:${cut.ayah}:${cut.word} when it is cut out`, () => {
+			const words = anchors(w(1, 1, 1), w(1, 7, 9), cut);
+			expect(words.some((r) => same(r, cut))).toBe(false);
+		});
+	}
 });
 
 describe("held word release", () => {
