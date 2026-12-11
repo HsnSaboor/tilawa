@@ -1910,13 +1910,15 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         heldWord.heard = wordHeard.heard;
         heldWord.covered = Math.max(heldWord.covered, pos.wordCovered);
       }
+      // A run that goes back over the held word (a repeat pass) keeps it: it is decided when the run passes it
+      // again, or at the end of the take, never dropped in silence.
       if (at > heldWord.wi) {
         const event = releaseHeld();
         if (event) {
           emittedSinceLock = true;
           return emit(event, (from) => quietTrace(from, "locked"));
         }
-      } else if (at < heldWord.wi) heldWord = null;
+      }
     }
     // refinements.declaredStart: while the take's speech may still be another ayah's opening, the declared opening's
     // words show only as far as every rival in play shares them.
