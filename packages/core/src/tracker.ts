@@ -227,6 +227,16 @@ export interface TrackerRefinements {
    * against 18:1) can take the restart. Risk: none known; entering a surah in order costs what it did.
    */
   restartNoEntry?: boolean;
+  /**
+   * Memorization, with a declared passage: a word the reciter skipped and says later is re-opened as heard when the
+   * latest phonemes spell a whole earlier, never-shown word of the passage exactly (`REOPEN_MIN_PHONEMES` or more),
+   * the forward path charged for them rather than explaining them, and no forward word fits them exactly. The event
+   * names that one word and the local search does not move: the take goes on where it was. A word already shown is
+   * never re-opened (a repeat is not a resume), and phonemes a forward word explains exactly are left to it. Risk: a
+   * resume of a short word the forward path happens to charge for is shown; a false re-open needs an unshown word
+   * spelled exactly by the latest phonemes and no forward word fitting them.
+   */
+  resumeRelock?: boolean;
 }
 
 export interface Tracker {
@@ -267,6 +277,15 @@ const MIN_LISTED = 0.5;
 const MAX_HISTORY = 96;
 /** Local recent cost, in plain edits per phoneme, above which global search runs alongside local tracking. */
 const WEAK_COST = 0.3;
+/**
+ * refinements.resumeRelock: a whole earlier word heard exactly, no shorter than this, re-opens it. Shorter words are
+ * too common to tell a resume from an ordinary neighbour.
+ */
+const REOPEN_MIN_PHONEMES = 3;
+/** refinements.resumeRelock: mean forward cost per phoneme above which the forward path charged for the re-read. */
+const REOPEN_FORWARD_COST = 0.15;
+/** refinements.resumeRelock: observed phonemes kept for the re-open match. */
+const REOPEN_TAIL = 48;
 /** Phonemes before the weakness was noticed that the global search also sees: recent cost lags the deviation. */
 const LOOKBACK = 6;
 /** Global search while weak or after `lost` looks at only the latest this many phonemes. */
@@ -563,6 +582,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const rivalHold = refine.rivalHold !== false;
   const passageWindow = memorization && refine.passageWindow !== false;
   const restartNoEntry = refine.restartNoEntry !== false;
+  const resumeRelock = memorization && !!passage && passage.from >= 0 && refine.resumeRelock !== false;
   /** refinements.passageWindow: the declared passage's first and last words, and its phonemes; null without one. */
   const bounds = passageWindow && passage && passage.from >= 0 && passage.to >= passage.from
     ? { from: passage.from, to: passage.to, phonemes: { from: index.words[passage.from].start, to: index.words[passage.to].end } }
@@ -650,6 +670,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
    * a lock, those its path placed there).
    */
   let wordHeard = { word: -1, heard: "" };
+  /** Words shown locked in this take. A backward re-open is for a word never shown: a repeat is not a resume. */
+  const anchoredWords = new Set<number>();
+  /** The latest observed phonemes and the local cost each was charged, for the backward re-open match. */
+  let heardTail = "";
+  const heardTailCost: number[] = [];
+  /** Word texts to their indices, and the longest word, built on the first re-open check. */
+  let wordsByText: Map<string, number[]> | null = null;
+  let longestWord = 0;
   /** A word held back for a shared opening: what was heard in it, and the event it would have shown. */
   let heldWord: { wi: number; heard: string; candidate: PositionCandidate } | null = null;
   /** Every phoneme until the first lock, untrimmed, so a first-lock veto can see back to the speech onset. */
@@ -1141,6 +1169,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const emit = (event: PositionEvent, trace: (from: TrackerState | null) => TrackerTrace): PositionEvent => {
     const from = last?.state ?? null;
     const out = marked(event);
+    if (out.state === "locked") for (const c of out.observed) {
+      const wi = wordOf(c.word);
+      if (wi >= 0) anchoredWords.add(wi);
+    }
+    if (out.relocated) for (const r of [out.relocated.from, out.relocated.to]) {
+      const wi = wordOf(r);
+      if (wi >= 0) anchoredWords.add(wi);
+    }
     if (openingContest) pageLit(openingContest, out);
     last = out;
     return options.trace ? { ...out, trace: trace(from) } : out;
@@ -1415,6 +1451,9 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     pending = null;
     reacquiring = false;
     holding = null;
+    // The re-open match reads the phonemes of one local run: a new run starts its own.
+    heardTail = "";
+    heardTailCost.length = 0;
     if (everLocked) arm = false;
     everLocked = true;
     raw = "";
@@ -1841,6 +1880,64 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   /**
+   * refinements.resumeRelock: a word the reciter skipped and says later, re-opened as heard while the forward run goes
+   * on. The latest phonemes must spell a whole earlier, never-shown word of the declared passage exactly, the forward
+   * path must have charged for them rather than explained them, and no word at or after the anchor may fit them
+   * exactly (that is the continuation, or a repeat of it, not a resume). One word only: two matching words are no
+   * evidence for either. The local search is not moved; the event is the evidence for that word alone.
+   */
+  const reopenBackward = (pos: LocalPosition): PositionEvent | null => {
+    if (!resumeRelock || weak || heardTail.length < REOPEN_MIN_PHONEMES) return null;
+    if (!wordsByText) {
+      wordsByText = new Map();
+      index.words.forEach((word, i) => {
+        if (word.end <= word.start) return;
+        const text = index.phonemes.slice(word.start, word.end);
+        longestWord = Math.max(longestWord, text.length);
+        const list = wordsByText!.get(text);
+        if (list) list.push(i);
+        else wordsByText!.set(text, [i]);
+      });
+    }
+    const at = index.wordAt(Math.max(0, pos.offset - 1));
+    let found = -1;
+    for (let n = Math.min(longestWord, heardTail.length); n >= REOPEN_MIN_PHONEMES; n--) {
+      const text = heardTail.slice(-n);
+      const candidates = wordsByText.get(text);
+      if (!candidates) continue;
+      // The forward path must not explain these phonemes: a word at or after the anchor that fits them exactly is
+      // where the reciter is (or a repeat of it), and re-opening an earlier word on it would be a false green.
+      let forward = false;
+      for (let f = at; !forward && f <= passage!.to; f++) {
+        const w = index.words[f];
+        if (w.end > w.start && index.phonemes.slice(w.start, w.end).startsWith(text)) forward = true;
+      }
+      if (forward) continue;
+      const cost = heardTailCost.slice(-n).reduce((a, b) => a + b, 0);
+      if (cost <= REOPEN_FORWARD_COST * n) continue;
+      for (const k of candidates) {
+        if (k < passage!.from || k >= at || anchoredWords.has(k)) continue;
+        if (found >= 0 && found !== k) return null;
+        found = k;
+      }
+    }
+    if (found < 0) return null;
+    anchoredWords.add(found);
+    const word = ref(found);
+    const event: PositionEvent = {
+      type: "position",
+      v: EVENT_SCHEMA_VERSION,
+      timeMs: lastFrame * (frameMs ?? 0),
+      referenceVersion: index.version,
+      expected: expectedFor(word),
+      observed: [{ word, span: { start: word, end: word }, confidence: 1, cost: 0, per: 0 }],
+      state: "locked",
+    };
+    emittedSinceLock = true;
+    return emit(event, (from) => quietTrace(from, "locked"));
+  };
+
+  /**
    * Global search over the latest phonemes, until it locks somewhere. While `holding`, the anchor stays locked:
    * non-locked assessments are not emitted. A lock off the anchor emits `lost` and then the new place; a lock on
    * the same passage emits only that lock, so tokens heard in the gap stay in the checker's window.
@@ -1951,6 +2048,9 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       }
       const before = local.save();
       local.step(ph.p);
+      heardTail = (heardTail + ph.p).slice(-REOPEN_TAIL);
+      heardTailCost.push(local.position().stepCost);
+      if (heardTailCost.length > REOPEN_TAIL) heardTailCost.shift();
       if (consonantConfirm || rivalHold) {
         const w = index.wordAt(Math.max(0, local.position().offset - 1));
         wordHeard = w === wordHeard.word ? { word: w, heard: wordHeard.heard + ph.p } : { word: w, heard: ph.p };
@@ -2023,6 +2123,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       }
       const e = localEvent(shortlist);
       if (e) events.push(e);
+      const reopened = reopenBackward(local.position());
+      if (reopened) events.push(reopened);
       expectedHistory.push(last!.expected);
       if (expectedHistory.length > WEAK_LAG) expectedHistory.shift();
     }
