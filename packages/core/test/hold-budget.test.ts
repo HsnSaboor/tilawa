@@ -70,8 +70,8 @@ describe("held word budget", () => {
 		const events = [...fixture.evidence.flatMap((e) => tracker.push(withPosteriors(index, e))), ...tracker.end()];
 		const positions = events.filter((e): e is PositionEvent => e.type === "position");
 		const named = positions.filter((e) => e.state === "locked" && e.observed[0] && same(e.observed[0].word, held));
-		// The budget may give up on it, but it may not name it: the only naming left is the end-of-take
-		// landing decision, at the take's end (the end rule's allowance, not the budget's).
+		// The budget may report it early, but it may never name it without whole-word support: the only
+		// naming left is the end-of-take landing decision, at the take's end (the end rule's allowance).
 		expect(named.length).toBeGreaterThan(0);
 		expect(named.every((e) => e.timeMs === positions.at(-1)!.timeMs)).toBe(true);
 	});

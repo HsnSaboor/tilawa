@@ -6,6 +6,7 @@ import { syntheticFixture, withPosteriors } from "../src/fixtures/index.js";
 
 const index = loadReferenceIndex(JSON.parse(readFileSync(new URL("../assets/ref-v3.json", import.meta.url), "utf8")) as ReferenceAssetV3);
 const w = (surah: number, ayah: number, word: number): WordRef => ({ surah, ayah, word });
+const find = (r: WordRef) => index.words.find((x) => x.surah === r.surah && x.ayah === r.ayah && x.word === r.word)!;
 const key = (r: WordRef) => `${r.surah}:${r.ayah}:${r.word}`;
 const passage = { from: w(1, 1, 1), to: w(1, 7, 9) };
 
@@ -39,6 +40,28 @@ describe("seeded start", () => {
 
 	it("still reports the seeded word when it is recited", () => {
 		expect(words(w(1, 3, 1), w(1, 3, 1), w(1, 3, 2))).toContain("1:3:1");
+	});
+
+	it("keeps a held word across a long silence in a seeded run", () => {
+		// The page was switched at 1:3:1; the reciter reads on, the decoder drops 1:4:1's onset, then goes
+		// quiet. The held word must still be reported: the budget bounds the wait, it never drops the word.
+		const from = w(1, 3, 2);
+		const held = w(1, 4, 1);
+		const base = find(from).start;
+		const fixture = syntheticFixture(index, {
+			id: "seed-hold",
+			from,
+			to: held,
+			chunkSize: 1,
+			edits: [
+				{ kind: "del", at: find(held).start - base, count: 1 },
+				{ kind: "gap", at: find(held).start - base + 1, frames: 100 },
+			],
+		});
+		const tracker = createTracker(index, { mode: "memorization", passage, start: w(1, 3, 1) });
+		const events = [...fixture.evidence.flatMap((e) => tracker.push(withPosteriors(index, e))), ...tracker.end()];
+		const words = events.flatMap((e): string[] => (e.type === "position" && e.state === "locked" && e.observed[0] ? [key(e.observed[0].word)] : []));
+		expect(words).toContain("1:4:1");
 	});
 
 	it("ignores a seed outside the passage", () => {
