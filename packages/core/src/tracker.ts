@@ -1867,6 +1867,21 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     ((lastFrame - heldWord.frame) * (frameMs ?? 0) >= HOLD_BUDGET_MS || heardPhonemes - heldWord.phonemes >= HOLD_BUDGET_PHONEMES);
 
   /**
+   * Decide the held word on its budget: report it when the whole-word rule supports it, else keep it (with a fresh
+   * budget) for the next chance or the end of the take - the budget bounds the wait, it never drops a word.
+   */
+  const decideHeld = (): PositionEvent | null => {
+    const held = heldWord;
+    if (!held) return null;
+    const event = releaseHeld();
+    if (event) return event;
+    heldWord = held;
+    heldWord.frame = lastFrame;
+    heldWord.phonemes = heardPhonemes;
+    return null;
+  };
+
+  /**
    * A word the reciter goes back to after skipping it. The tail just heard is best explained by the whole of an
    * earlier passage word the run has passed - every reference phoneme matched or substituted, in order - and no
    * stretch of reference around the run explains the tail better; a shared opening or suffix is not a resume. It
@@ -1961,8 +1976,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         }
       } else if (holdDue()) {
         // Bounded wait: after the budget the word is decided on what was heard, with the same whole-word support
-        // rule as any release (a shared opening or a deleted tail is never named). An unsupported one stays dark.
-        const event = releaseHeld();
+        // rule as any release (a shared opening or a deleted tail is never named).
+        const event = decideHeld();
         if (event) {
           emittedSinceLock = true;
           return emit(event, (from) => quietTrace(from, "locked"));
@@ -2210,7 +2225,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
           // Nothing has committed elsewhere. Keep this anchor until the search locks off it, or the session ends.
           // A held word cannot be decided by the local run once the anchor is held: decide it now on its budget.
           if (holdDue()) {
-            const decided = releaseHeld();
+            const decided = decideHeld();
             if (decided) events.push(decided);
           }
           events.push(beginHold());
