@@ -412,9 +412,14 @@ export function createWordVerifier(spec: WordVerifierSpec, backend: InferenceBac
         if (ghLogits && NASALS.has(ch)) {
           const expectedGh = effectiveArticulatoryClass(index, "ghunna", site.wi, refPos, site.boundary);
           if (expectedGh === 2) {
-            let sumHeld = 0;
-            for (let t = a20; t < b20; t++) sumHeld += softmax3At(ghLogits, t)[2];
-            const pHeld = sumHeld / nF;
+            // A held nasal sounds across the gap between its CTC spike and the neighbouring tokens' spikes, so it is
+            // judged by the peak over that gap - the same span and peak rule as scoreArticulatorySite in the engine.
+            // One 20 ms spike frame carries no sustained-articulation evidence either way.
+            const spanIdx = curStart + ci;
+            const left = spanIdx > 0 ? Math.floor((a20 + spans[spanIdx - 1][1]) / 2) : a20;
+            const right = spanIdx + 1 < spans.length ? Math.min(t20, spans[spanIdx + 1][0]) : b20;
+            let pHeld = 0;
+            for (let t = left; t < Math.max(right, b20); t++) pHeld = Math.max(pHeld, softmax3At(ghLogits, t)[2]);
             if (pHeld < artBelow) {
               results.push({
                 wi: site.wi,
