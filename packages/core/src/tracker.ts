@@ -702,7 +702,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
    */
   let wordHeard = { word: -1, heard: "" };
   /** A word held back for a shared opening: what was heard in it, and the event it would have shown. */
-  let heldWord: { wi: number; heard: string; covered: number; candidate: PositionCandidate; frame: number; phonemes: number } | null = null;
+  let heldWord: { wi: number; heard: string; covered: number; matched: number; candidate: PositionCandidate; frame: number; phonemes: number } | null = null;
   /** Every word a locked event has named: a word already shown is never re-opened by a resume. */
   const shownWords = new Set<number>();
   /** The latest observed phonemes, kept past the search's own trimming so a resume can be spelled out. */
@@ -1845,7 +1845,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
    */
   const releaseHeld = (atEnd = false): PositionEvent | null => {
     if (!heldWord) return null;
-    const { wi, heard, covered, candidate } = heldWord;
+    const { wi, heard, covered, matched, candidate } = heldWord;
     heldWord = null;
     const len = index.words[wi].end - index.words[wi].start;
     const whole = covered >= len;
@@ -1868,13 +1868,16 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // A noisy take fits neither word well, and the word that was said must show. A brush that reaches the word's end
     // is not an opening, so the landing rule (which prefers the next word's opening) does not judge it.
     if (own === null || (!reachesEnd && next !== null && next <= CONFIRM_COST * UNIT * heard.length && next < own)) return null;
+    // The named word's own evidence, as for any lock: the span's average must not stand in for it.
+    const support = { matched, covered, length: len };
+    const named = covered === 0 ? { ...candidate, support, confidence: 0 } : { ...candidate, support };
     return {
       type: "position",
       v: EVENT_SCHEMA_VERSION,
       timeMs: lastFrame * (frameMs ?? 0),
       referenceVersion: index.version,
       expected: expectedFor(candidate.word),
-      observed: [candidate],
+      observed: [named],
       state: "locked",
     };
   };
@@ -2031,7 +2034,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // past it without showing it and heard it as a visit counts a word read (`ADVANCE_MATCHES`), shows on its own: no
     // word that was heard is kept dark, and none shows with the next one. A word the path left out whole stays dark.
     if (later && !opensAyah(at) && (memorization || pos.offset < index.words[at].end) && (unconfirmed(at, pos) || contested(at, pos))) {
-      if (memorization) heldWord = { wi: at, heard: wordHeard.heard, covered: pos.wordCovered, candidate, frame: speechFrame, phonemes: speechPhonemes };
+      if (memorization) heldWord = { wi: at, heard: wordHeard.heard, covered: pos.wordCovered, matched: pos.wordMatches, candidate, frame: speechFrame, phonemes: speechPhonemes };
       const before = spokenStep(at, -1);
       if (before < 0 || refOrder(ref(before), prev.word) <= 0) return null;
       if (pos.previousMatches < Math.min(ADVANCE_MATCHES, index.words[before].end - index.words[before].start)) return null;
@@ -2047,7 +2050,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // already has to reach it for the word before. When matches are not counted, the old rule stands.
     const anchorHeard = pos.wordCovered >= anchorLen && (!(consonantConfirm || rivalHold) || pos.wordMatches >= Math.min(ADVANCE_MATCHES, anchorLen));
     if (memorization && shown >= 0 && !anchorHeard) {
-      if (!heldWord || heldWord.wi !== shown) heldWord = { wi: shown, heard: wordHeard.heard, covered: pos.wordCovered, candidate, frame: speechFrame, phonemes: speechPhonemes };
+      if (!heldWord || heldWord.wi !== shown) heldWord = { wi: shown, heard: wordHeard.heard, covered: pos.wordCovered, matched: pos.wordMatches, candidate, frame: speechFrame, phonemes: speechPhonemes };
       else heldWord.covered = Math.max(heldWord.covered, pos.wordCovered);
       const before = spokenStep(shown, -1);
       if (before < 0 || refOrder(ref(before), prev.word) <= 0) return null;
