@@ -639,6 +639,13 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let lastFrame = 0;
   /** Phonemes observed so far, never trimmed: a held word's wait is measured against it. */
   let heardPhonemes = 0;
+  /**
+   * The same clock counting speech only: the end frame and the phoneme count of the last phoneme that was not a
+   * breath (a low-confidence token after a pause). Silence's stray tokens keep `lastFrame` and `heardPhonemes`
+   * moving, and a held word's budget must not run on them: nothing was said, so the reciter has not moved on.
+   */
+  let speechFrame = 0;
+  let speechPhonemes = 0;
   let last: PositionEvent | null = null;
   /** Set once locked: from then on the tracker follows the reciter locally, phoneme by phoneme. */
   let local: LocalSearch | null = null;
@@ -1254,6 +1261,11 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     }
     lastFrame = Math.max(lastFrame, ph.end + 1);
     heardPhonemes += ph.p.length;
+    // The budget's clock counts speech: a breath says nothing about how far the reciter has read.
+    if (!breath) {
+      speechFrame = lastFrame;
+      speechPhonemes = heardPhonemes;
+    }
     if (excursion) {
       excursion.phones += ph.p;
       if (excursion.phones.length > 480) {
@@ -1870,7 +1882,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   /** The held word has waited out its budget without new evidence: decide it instead of waiting for the next word. */
   const holdDue = () =>
     !!heldWord &&
-    ((lastFrame - heldWord.frame) * (frameMs ?? 0) >= HOLD_BUDGET_MS || heardPhonemes - heldWord.phonemes >= HOLD_BUDGET_PHONEMES);
+    ((speechFrame - heldWord.frame) * (frameMs ?? 0) >= HOLD_BUDGET_MS || speechPhonemes - heldWord.phonemes >= HOLD_BUDGET_PHONEMES);
 
   /**
    * Decide the held word on its budget: report it when the whole-word rule supports it, else keep it (with a fresh
@@ -1882,8 +1894,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const event = releaseHeld();
     if (event) return event;
     heldWord = held;
-    heldWord.frame = lastFrame;
-    heldWord.phonemes = heardPhonemes;
+    heldWord.frame = speechFrame;
+    heldWord.phonemes = speechPhonemes;
     return null;
   };
 
@@ -2019,7 +2031,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // past it without showing it and heard it as a visit counts a word read (`ADVANCE_MATCHES`), shows on its own: no
     // word that was heard is kept dark, and none shows with the next one. A word the path left out whole stays dark.
     if (later && !opensAyah(at) && (memorization || pos.offset < index.words[at].end) && (unconfirmed(at, pos) || contested(at, pos))) {
-      if (memorization) heldWord = { wi: at, heard: wordHeard.heard, covered: pos.wordCovered, candidate, frame: lastFrame, phonemes: heardPhonemes };
+      if (memorization) heldWord = { wi: at, heard: wordHeard.heard, covered: pos.wordCovered, candidate, frame: speechFrame, phonemes: speechPhonemes };
       const before = spokenStep(at, -1);
       if (before < 0 || refOrder(ref(before), prev.word) <= 0) return null;
       if (pos.previousMatches < Math.min(ADVANCE_MATCHES, index.words[before].end - index.words[before].start)) return null;
@@ -2035,7 +2047,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // already has to reach it for the word before. When matches are not counted, the old rule stands.
     const anchorHeard = pos.wordCovered >= anchorLen && (!(consonantConfirm || rivalHold) || pos.wordMatches >= Math.min(ADVANCE_MATCHES, anchorLen));
     if (memorization && shown >= 0 && !anchorHeard) {
-      if (!heldWord || heldWord.wi !== shown) heldWord = { wi: shown, heard: wordHeard.heard, covered: pos.wordCovered, candidate, frame: lastFrame, phonemes: heardPhonemes };
+      if (!heldWord || heldWord.wi !== shown) heldWord = { wi: shown, heard: wordHeard.heard, covered: pos.wordCovered, candidate, frame: speechFrame, phonemes: speechPhonemes };
       else heldWord.covered = Math.max(heldWord.covered, pos.wordCovered);
       const before = spokenStep(shown, -1);
       if (before < 0 || refOrder(ref(before), prev.word) <= 0) return null;
@@ -2045,6 +2057,19 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       // The word was heard whole while the run was still in it: show it once, not again when the run leaves.
       heldWord = null;
     }
+    // The span may reach back over words the run crossed without hearing them; the named word is graded on
+    // its own evidence, not on the span's average. `before` is the word just left, whose counters the local
+    // search keeps beside the current word's.
+    const ownWi = wordOf(observed.word);
+    const ownLen = ownWi >= 0 ? index.words[ownWi].end - index.words[ownWi].start : 0;
+    const support =
+      ownWi >= 0 && ownWi === at
+        ? { matched: pos.wordMatches, covered: pos.wordCovered, length: ownLen }
+        : ownWi >= 0 && ownWi === spokenStep(at, -1)
+          ? { matched: pos.previousMatched, covered: pos.previousCovered, length: ownLen }
+          : null;
+    // A word with none of its phonemes heard was never said: it is inside the span, not evidence for it.
+    if (support) observed = support.covered === 0 ? { ...observed, support, confidence: 0 } : { ...observed, support };
     const event: PositionEvent = {
       type: "position",
       v: EVENT_SCHEMA_VERSION,
@@ -2168,7 +2193,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         continue;
       }
       const before = local.save();
-      local.step(ph.p);
+      local.step(ph.p, !breath);
       if (consonantConfirm || rivalHold) {
         const w = index.wordAt(Math.max(0, local.position().offset - 1));
         wordHeard = w === wordHeard.word ? { word: w, heard: wordHeard.heard + ph.p } : { word: w, heard: ph.p };

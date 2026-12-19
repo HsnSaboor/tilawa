@@ -23,6 +23,13 @@ export interface PositionCandidate {
   cost: number;
   /** Unweighted phoneme error rate against the matched span, from the same alignment path. */
   per: number;
+  /**
+   * The named word's own evidence, independent of the span's width: reference phonemes matched exactly
+   * (`matched`), heard at all - matched or substituted, not deleted (`covered`), and the word's phoneme
+   * length (`length`). The span may reach back over words this candidate says nothing about; this is what
+   * was heard of `word` itself. A word with `covered` 0 was never heard: it is inside the span, not said.
+   */
+  support?: { matched: number; covered: number; length: number };
   /** Set when a leading basmala was recited before the span; it is excluded from `span` and `per`. */
   prefix?: "basmala";
 }
