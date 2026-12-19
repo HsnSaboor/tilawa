@@ -1593,7 +1593,9 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     weak = false;
     pending = null;
     reacquiring = true;
-    const event: PositionEvent = { ...anchor, timeMs: lastFrame * (frameMs ?? 0), hold: "start" };
+    // A hold is not new evidence: it keeps the anchor's own time. Stamping it at this frame would date the
+    // anchor at the hold, so a consumer that paints by event time shows a word long after it was heard.
+    const event: PositionEvent = { ...anchor, hold: "start" };
     return options.trace ? { ...event, trace: quietTrace(anchor.state, "locked") } : event;
   };
 
@@ -2099,8 +2101,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // Junk that fits nowhere would otherwise favour passages with text before the recited phrase to absorb it.
     if (a.event.state === "lost") keepLast(LOOKBACK);
     if (holding) {
-      const event: PositionEvent = { ...holding, timeMs: lastFrame * (frameMs ?? 0) };
-      return unchanged(event) ? [] : [emit(event, (from) => quietTrace(from, "locked"))];
+      // Same rule as `beginHold`: the hold reports the anchor at the anchor's own time, never at this frame.
+      return unchanged(holding) ? [] : [emit(holding, (from) => quietTrace(from, "locked"))];
     }
     const event = { ...a.event, expected: expectedWhileLost() };
     return unchanged(event) ? [] : [emit(event, a.trace)];
