@@ -1853,6 +1853,9 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // landing rule decides there without a reached end - but a run that heard one phoneme of the word (or none) only
     // brushed it: naming it paints it green, and a skipped word is then shown as recited.
     if (atEnd && !whole && covered < 2) return null;
+    // Mid-take, the slip allowance is one phoneme (the decoder's usual miss), not half the word: a brush that
+    // merely wanders onto a word's end is not the word. At the end the clip may itself have cut the word.
+    if (!atEnd && !whole && covered < len - 1) return null;
     // What was heard reaches the word's end and fits it there: the word was said, even if the decoder dropped a
     // phoneme or two on the way. An opening shared with the next word never reaches the end, so it stays out.
     const ending = whole || covered < 2 ? null : alignSubstring(index.phonemes, index.words[wi].start, index.words[wi].end, heard, () => true);
