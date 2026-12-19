@@ -1835,6 +1835,10 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     heldWord = null;
     const len = index.words[wi].end - index.words[wi].start;
     const whole = covered >= len;
+    // A word is named only on evidence of its own. At the end of a take the clip may have cut a word short, so the
+    // landing rule decides there without a reached end - but a run that heard one phoneme of the word (or none) only
+    // brushed it: naming it paints it green, and a skipped word is then shown as recited.
+    if (atEnd && !whole && covered < 2) return null;
     // What was heard reaches the word's end and fits it there: the word was said, even if the decoder dropped a
     // phoneme or two on the way. An opening shared with the next word never reaches the end, so it stays out.
     const ending = whole || covered < 2 ? null : alignSubstring(index.phonemes, index.words[wi].start, index.words[wi].end, heard, () => true);
@@ -2022,7 +2026,13 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // The anchor must be a word the run has heard whole: the local cursor only has to match one phoneme of a word to
     // enter it, so a skipped word's opening (the next word's first sounds) or a tail the path deleted would otherwise
     // name a word that was never said. Until the whole word is heard it waits, and the run leaving it decides.
-    if (memorization && shown >= 0 && pos.wordCovered < index.words[shown].end - index.words[shown].start) {
+    const anchorLen = shown >= 0 ? index.words[shown].end - index.words[shown].start : 0;
+    // Heard whole is not heard: `wordCovered` counts substitutions, so a run that stretched over a word it never
+    // heard (the sounds of the word after it, a decoder slip) covers it too. The checker's own visit rule - two
+    // phonemes heard as written, all of a shorter word's - is what counts a word recited, and `previousMatches`
+    // already has to reach it for the word before. When matches are not counted, the old rule stands.
+    const anchorHeard = pos.wordCovered >= anchorLen && (!(consonantConfirm || rivalHold) || pos.wordMatches >= Math.min(ADVANCE_MATCHES, anchorLen));
+    if (memorization && shown >= 0 && !anchorHeard) {
       if (!heldWord || heldWord.wi !== shown) heldWord = { wi: shown, heard: wordHeard.heard, covered: pos.wordCovered, candidate, frame: lastFrame, phonemes: heardPhonemes };
       else heldWord.covered = Math.max(heldWord.covered, pos.wordCovered);
       const before = spokenStep(shown, -1);

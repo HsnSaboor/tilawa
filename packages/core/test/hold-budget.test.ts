@@ -76,3 +76,30 @@ describe("held word budget", () => {
 		expect(named.every((e) => e.timeMs === positions.at(-1)!.timeMs)).toBe(true);
 	});
 });
+
+describe("held word at the end of a take", () => {
+	it("does not name a word the run only brushed when the take ends", () => {
+		// The run enters the word, hears one phoneme, and the take ends (a clip cut at a word boundary).
+		// Naming it would paint a word that was never said: the landing rule's end-of-take allowance is for a
+		// word the clip cut short, not for one it never entered.
+		const from = w(1, 1, 1);
+		const held = w(1, 2, 1);
+		const heldAt = find(held).start - find(from).start;
+		const len = find(held).end - find(held).start;
+		const fixture = syntheticFixture(index, {
+			id: "hold-end-brush",
+			from,
+			to: held,
+			chunkSize: 8,
+			edits: [
+				{ kind: "del", at: heldAt + 1, count: len - 1 },
+				{ kind: "gap", at: heldAt + 1, frames: 100 },
+			],
+		});
+		const tracker = createTracker(index, { mode: "memorization", passage: { from: w(1, 1, 1), to: w(1, 7, 9) } });
+		const events = [...fixture.evidence.flatMap((e) => tracker.push(withPosteriors(index, e))), ...tracker.end()];
+		const positions = events.filter((e): e is PositionEvent => e.type === "position");
+		const named = positions.filter((e) => e.state === "locked" && e.observed[0] && same(e.observed[0].word, held));
+		expect(named).toHaveLength(0);
+	});
+});
