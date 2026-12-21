@@ -67,6 +67,12 @@ export interface PositionEvent {
    * whatever the arrival time.
    */
   audioMs?: number;
+  /**
+   * The end frame of the last non-breath phoneme heard when the event was emitted, in ms (`speechFrame * frameMs`).
+   * Unlike `audioMs`, this freezes during decoder silence (`decodedTo`) and low-confidence breath tokens after a pause,
+   * advancing only when new speech is observed.
+   */
+  speechMs?: number;
   referenceVersion: string;
   expected: WordRef | null;
   /** Ranked best first; deduplicated so each entry is a distinct location. */
