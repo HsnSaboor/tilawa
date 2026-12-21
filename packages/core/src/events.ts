@@ -59,6 +59,14 @@ export interface PositionEvent {
   type: "position";
   v: typeof EVENT_SCHEMA_VERSION;
   timeMs: number;
+  /**
+   * The audio consumed when the event was emitted, in ms: the decoder's final frames so far (`decodedTo`, or the
+   * end of the last phoneme heard when the source does not say). `timeMs` dates the position's evidence; this dates
+   * the engine. A free-run event - a hold re-report, a word decided on its budget, the take's end - repeats it,
+   * because no new audio was consumed: a consumer can tell it from a late but legitimate position by this alone,
+   * whatever the arrival time.
+   */
+  audioMs?: number;
   referenceVersion: string;
   expected: WordRef | null;
   /** Ranked best first; deduplicated so each entry is a distinct location. */

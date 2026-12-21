@@ -637,6 +637,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let withPosteriors = false;
   let frameMs: number | null = null;
   let lastFrame = 0;
+  /**
+   * The audio the tracker has consumed, in frames: the monotone end of every phoneme heard and of every final frame
+   * the source reported (`decodedTo`). It advances only with audio, never with a re-decision, so a free-run event
+   * repeats it: `audioMs` on the position is this clock in ms.
+   */
+  let consumedFrame = 0;
+  /** `consumedFrame` in ms, at the frame stride the evidence uses: what a position's `audioMs` reports. */
+  const consumedMs = () => consumedFrame * (frameMs ?? 0);
   /** Phonemes observed so far, never trimmed: a held word's wait is measured against it. */
   let heardPhonemes = 0;
   /**
@@ -1214,14 +1222,15 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
   const emit = (event: PositionEvent, trace: (from: TrackerState | null) => TrackerTrace): PositionEvent => {
     const from = last?.state ?? null;
-    const out = marked(event);
+    // audioMs is stamped at emission, never carried from the event's anchor: it reports the audio consumed by now.
+    const out = marked({ ...event, audioMs: consumedMs() });
     if (out.state === "locked") for (const c of out.observed) shownWords.add(wordAt(c.word));
     if (openingContest) pageLit(openingContest, out);
     last = out;
     return options.trace ? { ...out, trace: trace(from) } : out;
   };
   const bare = (event: PositionEvent) => {
-    const { spanHold: _, timeMs: __, trace: ___, withdrawn: ____, ...rest } = event;
+    const { spanHold: _, timeMs: __, trace: ___, withdrawn: ____, audioMs: _____, ...rest } = event;
     return JSON.stringify(rest);
   };
   const unchanged = (event: PositionEvent) => !!last && bare(last) === bare(event);
@@ -1260,6 +1269,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       for (let i = 0; i < ph.p.length; i++) rawConf.push(ph.conf);
     }
     lastFrame = Math.max(lastFrame, ph.end + 1);
+    consumedFrame = Math.max(consumedFrame, ph.end + 1);
     heardPhonemes += ph.p.length;
     // The budget's clock counts speech: a breath says nothing about how far the reciter has read.
     if (!breath) {
@@ -1607,7 +1617,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     reacquiring = true;
     // A hold is not new evidence: it keeps the anchor's own time. Stamping it at this frame would date the
     // anchor at the hold, so a consumer that paints by event time shows a word long after it was heard.
-    const event: PositionEvent = { ...anchor, hold: "start" };
+    const event: PositionEvent = { ...anchor, hold: "start", audioMs: consumedMs() };
     return options.trace ? { ...event, trace: quietTrace(anchor.state, "locked") } : event;
   };
 
@@ -1878,6 +1888,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       type: "position",
       v: EVENT_SCHEMA_VERSION,
       timeMs: lastFrame * (frameMs ?? 0),
+      audioMs: consumedMs(),
       referenceVersion: index.version,
       expected: expectedFor(candidate.word),
       observed: [named],
@@ -1972,6 +1983,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       type: "position",
       v: EVENT_SCHEMA_VERSION,
       timeMs: lastFrame * (frameMs ?? 0),
+      audioMs: consumedMs(),
       referenceVersion: index.version,
       expected: expectedFor(word),
       observed: [{ word, span: { start: word, end: word }, confidence: 1, cost: 0, per: 0 }],
@@ -2359,13 +2371,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // heard. A supported word is reported (exactly once); an unsupported one stays dark. At the end there is no next
     // word to contradict a word the clip cut short, so the landing rule decides, not the whole-word count.
     const flushed = releaseHeld(true);
-    if (flushed) return [flushed];
+    // The take's end consumes no audio: these positions are a free run and repeat the last audioMs.
+    if (flushed) return [{ ...flushed, audioMs: consumedMs() }];
     // Nothing followed the lock: its event, with the global search's trace, is still the answer.
     if (local && !emittedSinceLock) {
-      const e = { ...settled(lockEvent!), timeMs };
+      const e = { ...settled(lockEvent!), timeMs, audioMs: consumedMs() };
       return [e.trace ? { ...e, trace: { ...e.trace, transition: { from: "locked" as const, to: "locked" as const } } } : e];
     }
-    const final = { ...settled(last!), timeMs };
+    const final = { ...settled(last!), timeMs, audioMs: consumedMs() };
     return [options.trace ? { ...final, trace: quietTrace(final.state, final.state) } : final];
   };
 
@@ -2876,6 +2889,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       type: "position",
       v: EVENT_SCHEMA_VERSION,
       timeMs: 0,
+      audioMs: 0,
       referenceVersion: index.version,
       expected: ref(startWord),
       observed: [{ word: ref(startWord), span: { start: ref(startWord), end: ref(startWord) }, confidence: 0, cost: 0, per: 0 }],
@@ -2897,6 +2911,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     }
     validate(evidence);
     frameMs = evidence.frameMs;
+    // Final frames are audio consumed even when they decode to no phoneme (silence): the app needs that extent.
+    if (evidence.decodedTo !== undefined) consumedFrame = Math.max(consumedFrame, evidence.decodedTo);
     if (evidence.posteriors) withPosteriors = true;
     else decodedOnly = true;
     if (local || reacquiring) return follow(evidence);
