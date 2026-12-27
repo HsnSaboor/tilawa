@@ -43,6 +43,12 @@ export interface SessionPolicy {
    * re-acquired from the passage's opening. It must be inside the declared passage.
    */
   startAt?: WordRef;
+  /**
+   * Opt-in real-time acoustic frame streaming (default `false`): when `true`, emits a `live_frame` event on every
+   * 320 ms audio chunk with the chunk's decoded phonemes, prosody holds (`shadda`, `ghunna`, `madd`), VAD, and
+   * signal quality. Zero overhead when omitted or `false`.
+   */
+  emitLiveFrames?: boolean;
 }
 
 export type { PronunciationConfig };
