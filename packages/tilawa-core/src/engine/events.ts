@@ -23,6 +23,13 @@ export interface PositionCandidate {
   cost: number;
   /** Unweighted phoneme error rate against the matched span, from the same alignment path. */
   per: number;
+  /**
+   * The named word's own evidence, independent of the span's width: reference phonemes matched exactly
+   * (`matched`), heard at all - matched or substituted, not deleted (`covered`), and the word's phoneme
+   * length (`length`). The span may reach back over words this candidate says nothing about; this is what
+   * was heard of `word` itself. A word with `covered` 0 was never heard: it is inside the span, not said.
+   */
+  support?: { matched: number; covered: number; length: number };
   /** Set when a leading basmala was recited before the span; it is excluded from `span` and `per`. */
   prefix?: "basmala";
 }
@@ -52,6 +59,20 @@ export interface PositionEvent {
   type: "position";
   v: typeof EVENT_SCHEMA_VERSION;
   timeMs: number;
+  /**
+   * The audio consumed when the event was emitted, in ms: the decoder's final frames so far (`decodedTo`, or the
+   * end of the last phoneme heard when the source does not say). `timeMs` dates the position's evidence; this dates
+   * the engine. A free-run event - a hold re-report, a word decided on its budget, the take's end - repeats it,
+   * because no new audio was consumed: a consumer can tell it from a late but legitimate position by this alone,
+   * whatever the arrival time.
+   */
+  audioMs?: number;
+  /**
+   * The end frame of the last non-breath phoneme heard when the event was emitted, in ms (`speechFrame * frameMs`).
+   * Unlike `audioMs`, this freezes during decoder silence (`decodedTo`) and low-confidence breath tokens after a pause,
+   * advancing only when new speech is observed.
+   */
+  speechMs?: number;
   referenceVersion: string;
   expected: WordRef | null;
   /** Ranked best first; deduplicated so each entry is a distinct location. */
