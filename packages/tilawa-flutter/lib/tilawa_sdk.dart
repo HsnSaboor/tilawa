@@ -92,7 +92,14 @@ class Passage {
 
 /// docs/api.md#sessionpolicy. Null fields take the engine's defaults.
 class SessionPolicy {
-  const SessionPolicy({this.confirm, this.minConfidence, this.countSelfCorrections, this.pronunciation});
+  const SessionPolicy({
+    this.confirm,
+    this.minConfidence,
+    this.countSelfCorrections,
+    this.pronunciation,
+    this.startAt,
+    this.emitLiveFrames,
+  });
 
   final Confirm? confirm;
 
@@ -105,11 +112,19 @@ class SessionPolicy {
   /// Opt-in Pronunciation Mode (Tilawa v6). Null is off.
   final Pronunciation? pronunciation;
 
+  /// Memorization anchor word when opening a switched-to passage mid-recitation.
+  final WordRef? startAt;
+
+  /// Opt-in real-time `live_frame` streaming per 320 ms audio chunk. Default false.
+  final bool? emitLiveFrames;
+
   Map<String, Object?> _toMap() => {
         if (confirm case final c?) 'confirm': {'after': c._after, 'ms': ?c._ms},
         'minConfidence': ?minConfidence,
         'countSelfCorrections': ?countSelfCorrections,
         if (pronunciation case final p?) 'pronunciation': p._classes == null ? true : {'classes': p._classes},
+        if (startAt case final s?) 'startAt': {'surah': s.surah, 'ayah': s.ayah, 'word': s.word},
+        'emitLiveFrames': ?emitLiveFrames,
       };
 }
 

@@ -5,6 +5,8 @@
 import type {
   CapabilityEvent as ResearchCapabilityEvent,
   CheckerEvent,
+  LiveFrameEvent,
+  LiveFramePhoneme,
   PhonemeEvidence,
   PositionEvent,
   WordRef,
@@ -24,7 +26,7 @@ import { SessionEndedError } from "./errors.js";
 import { uuid } from "./util.js";
 import { SDK_VERSION } from "./version.js";
 
-export type { MemorizationPassage, MemorizationRange, Refinements, SessionPolicy };
+export type { LiveFrameEvent, LiveFramePhoneme, MemorizationPassage, MemorizationRange, Refinements, SessionPolicy };
 
 /** Schema v1 `capabilities`, plus the optional fields V1 adds. */
 export interface CapabilityEvent extends ResearchCapabilityEvent {
@@ -36,7 +38,7 @@ export interface CapabilityEvent extends ResearchCapabilityEvent {
   backend?: string;
 }
 
-export type EngineEvent = PositionEvent | CheckerEvent | CapabilityEvent;
+export type EngineEvent = PositionEvent | CheckerEvent | CapabilityEvent | LiveFrameEvent;
 
 /** `SessionPolicy` with every default filled in. */
 export interface ResolvedSessionPolicy {

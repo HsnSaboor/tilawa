@@ -154,6 +154,10 @@ public struct SessionPolicy: Codable, Sendable, Equatable {
     public var countSelfCorrections: Bool?
     /// Opt-in Pronunciation Mode (Tilawa v6). Default off.
     public var pronunciation: Pronunciation?
+    /// Memorization anchor word when opening a switched-to passage mid-recitation.
+    public var startAt: WordRef?
+    /// Opt-in real-time `live_frame` streaming per 320 ms audio chunk. Default off.
+    public var emitLiveFrames: Bool?
 
     /// Pronunciation Mode: check aligned words for makharij, harakat, shadda, madd and tajweed too.
     public enum Pronunciation: Codable, Sendable, Equatable {
@@ -186,11 +190,13 @@ public struct SessionPolicy: Codable, Sendable, Equatable {
         private enum Keys: String, CodingKey { case classes }
     }
 
-    public init(confirm: Confirm? = nil, minConfidence: Double? = nil, countSelfCorrections: Bool? = nil, pronunciation: Pronunciation? = nil) {
+    public init(confirm: Confirm? = nil, minConfidence: Double? = nil, countSelfCorrections: Bool? = nil, pronunciation: Pronunciation? = nil, startAt: WordRef? = nil, emitLiveFrames: Bool? = nil) {
         self.confirm = confirm
         self.minConfidence = minConfidence
         self.countSelfCorrections = countSelfCorrections
         self.pronunciation = pronunciation
+        self.startAt = startAt
+        self.emitLiveFrames = emitLiveFrames
     }
 }
 

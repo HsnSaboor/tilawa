@@ -4745,6 +4745,7 @@ var Tilawa = (() => {
     let frameMs = 0;
     let nowMs = 0;
     let trackerLocked = false;
+    let placed = false;
     let declared = !!passage;
     let obs = [];
     const pastMadd = [];
@@ -5430,8 +5431,12 @@ var Tilawa = (() => {
         dp.junk[j2] = !!obs[j2].junk;
       }
       dp.rows = m;
+      const start = declared && !latched && passage ? words[passage.from].start - lo : -1;
       let i = 0;
-      for (let k = 1; k <= n; k++) if (d[m * w + k] < d[m * w + i]) i = k;
+      for (let k = 1; k <= n; k++) {
+        const v = d[m * w + k], best = d[m * w + i];
+        if (v < best || v === best && i <= start && k > start) i = k;
+      }
       const steps2 = [];
       let j = m;
       for (; ; ) {
@@ -6489,6 +6494,17 @@ var Tilawa = (() => {
       if (nowMs - o.sinceMs < delay) return false;
       return after.size >= minimumWords && (afterSince.size >= 1 || trackerPast) && sureOf(o);
     };
+    const phraseMayContinue = (o, visits) => {
+      let from = Infinity;
+      for (const v of visits) if (v.word > o.issue.last && v.obsFrom >= 0 && !wrong(v)) from = Math.min(from, v.obsFrom);
+      if (!Number.isFinite(from)) return false;
+      const heard = obs.slice(from).filter((p) => !p.junk).map((p) => p.p).join("");
+      if (!heard) return false;
+      return phrases.some((p) => {
+        const a = alignSubstring(p, 0, p.length, heard, () => true);
+        return a !== null && a.cost / UNIT / heard.length <= PHRASE_MAX_COST2;
+      });
+    };
     const parallelCandidates = (aligned) => {
       if (!frames || frames.startFrame < 0 || !parallels.size) return [];
       let loW = Infinity;
@@ -6703,12 +6719,12 @@ var Tilawa = (() => {
         const omission = issue.cls === "omitted_word" || issue.cls === "skipped_passage";
         const followed = issue.pairOnset || onset(steps, issue);
         const past = head !== issue.word || issue.pairOnset === true && final;
-        const due = omission ? final || ayahOf[reached] >= ayahOf[issue.last] + 2 : past && followed && (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last));
+        const due = omission ? final || placed && ayahOf[reached] >= ayahOf[issue.last] + 2 : past && followed && (confirm.after === "next-word" || nowMs - o.sinceMs >= confirm.ms || final && declared && (!latched || (policy.finaliseFree ?? true)) && [...right].some((wi) => wi > issue.last));
         if (heldSlot(issue.word)) continue;
         if (due) decide(o, out);
         else if (final) decide(o, out, "uncertain");
         else if (omission && declared && !latched && judged) {
-          if (afterOmissionWords !== void 0 && readOnPast(o, judged.visits, afterOmissionWords)) {
+          if (afterOmissionWords !== void 0 && readOnPast(o, judged.visits, afterOmissionWords) && !phraseMayContinue(o, judged.visits)) {
             decide(o, out);
           } else if (omissionDue && !o.due && readOnPast(o, judged.visits)) {
             o.due = true;
@@ -6763,7 +6779,7 @@ var Tilawa = (() => {
         if (e.type !== "position") continue;
         const p = e;
         if (p.relocated) {
-          trackerLocked = true;
+          trackerLocked = placed = true;
           const from = wordIndex(p.relocated.from);
           const to = wordIndex(p.relocated.to);
           resolveWatching();
@@ -6795,7 +6811,7 @@ var Tilawa = (() => {
           next = null;
           continue;
         }
-        trackerLocked = true;
+        trackerLocked = placed = true;
         const start = wordIndex(p.observed[0].span.start);
         const end = wordIndex(p.observed[0].word);
         if (latched && !passage) {
@@ -7242,6 +7258,15 @@ var Tilawa = (() => {
     const hb = PRON_ALLOPHONE_BASE[heard] ?? heard;
     return eb === hb ? null : CONFUSION.get(eb + hb) ?? null;
   };
+  var MADD_HARAKAT = {
+    1: { name: "tabii", min: 2, max: 2 },
+    2: { name: "munfasil", min: 2, max: 5 },
+    3: { name: "muttasil", min: 4, max: 5 },
+    4: { name: "lazim", min: 6, max: 6 },
+    5: { name: "aarid", min: 2, max: 6 },
+    6: { name: "leen", min: 2, max: 6 },
+    7: { name: "muttasil_waqf", min: 4, max: 6 }
+  };
 
   // src/runtime/v6-verifier.ts
   var CROP_PAD_10MS = 12;
@@ -7251,6 +7276,7 @@ var Tilawa = (() => {
   var TAFKHEEM_PAIR = /* @__PURE__ */ new Set(["\u0644:\u026B", "\u026B:\u0644", "\u0631:\u0280", "\u0280:\u0631"]);
   var QALQALAH_PAIR = /* @__PURE__ */ new Set(["\u0642:Q", "Q:\u0642", "\u0637:T", "T:\u0637", "\u0628:B", "B:\u0628", "\u062C:J", "J:\u062C", "\u062F:D", "D:\u062F"]);
   var QALQALAH_CHARS = /* @__PURE__ */ new Set(["Q", "T", "B", "J", "D"]);
+  var BA_RELEASE_LLR = 9;
   var LEXICAL_ALLOPHONE_BASE = {
     "\u026B": "\u0644",
     "\u0280": "\u0631",
@@ -7507,7 +7533,7 @@ var Tilawa = (() => {
       }
       return out;
     };
-    const pushIfEmit = (findings, includePass, kind, wi, errorClass, features, gateCfg, observedTokens) => {
+    const pushIfEmit = (findings, includePass, kind, wi, errorClass, features, gateCfg, observedTokens, maddClass) => {
       const gate = evaluateV6Gate(errorClass, features, gateCfg);
       if (includePass || gate.state !== "pass") {
         findings.push({
@@ -7521,7 +7547,8 @@ var Tilawa = (() => {
           holdPeakProb: features.holdPeakProb,
           holdDurationRatio: features.holdDurationRatio,
           signalQuality: features.signalQuality,
-          observedTokens
+          observedTokens,
+          ...maddClass !== void 0 && { maddClass }
         });
       }
     };
@@ -8327,6 +8354,14 @@ var Tilawa = (() => {
               }
             }
           }
+          const lastPos = bestExpIds.length - 1;
+          const plainBa = charToId.get("\u0628");
+          if (ayahEnd && plainBa && lastPos > 0 && idToChar[bestExpIds[lastPos]] === "B") {
+            const altWordIds = [...bestExpIds.slice(0, lastPos), plainBa];
+            const altPhraseIds = prevIds.length || nextIds.length ? [...prevIds, ...altWordIds, ...nextIds] : altWordIds;
+            const siteLlr = bestExpNll - ctcNll(rowAt, altPhraseIds, 0, t20) + BA_RELEASE_LLR;
+            recordBest("qalqalah", siteLlr, pairStreamLlrFor(altWordIds), "B", "\u0628", altWordIds);
+          }
           const classResults = [];
           for (const [pClass, best] of bestByClass.entries()) {
             if (!includePass && best.siteLlr <= 0 && best.streamLlr < 1.5) continue;
@@ -8401,8 +8436,9 @@ var Tilawa = (() => {
           const gemSlice = index.holds.gem.slice(w.start, w.end);
           const nasalSlice = index.holds.nasal.slice(w.start, w.end);
           const maddSlice = index.holds.madd.slice(w.start, w.end);
-          const gemInterior = isWaqf ? gemSlice.slice(0, Math.max(0, gemSlice.length - 1)) : gemSlice;
-          const nasalEffective = isWaqf ? nasalSlice.slice(0, Math.max(0, nasalSlice.length - 1)) : nasalSlice;
+          const from = isPhraseStart && index.isolatedWordForms?.[span.wi]?.[0] === index.phonemes[w.start] ? 1 : 0;
+          const gemInterior = gemSlice.slice(from, isWaqf ? Math.max(0, gemSlice.length - 1) : void 0);
+          const nasalEffective = nasalSlice.slice(from, isWaqf ? Math.max(0, nasalSlice.length - 1) : void 0);
           const hasGem = gemInterior.includes("1");
           const hasNasal = nasalEffective.includes("1");
           let maxMaddClass = 0;
@@ -8483,7 +8519,7 @@ var Tilawa = (() => {
               verifierEditRatio: editRatio,
               declaredMode: span.declaredMode
             };
-            pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, observedTokens);
+            pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, observedTokens, maxMaddClass);
           }
         }
         return findings;
@@ -11136,6 +11172,7 @@ var Tilawa = (() => {
       if (f.gate.state === "confirmed" || f.gate.state === "uncertain") {
         const errorClass = mapV6FindingToErrorClass(f);
         if (allowedClasses && !allowedClasses.has(errorClass)) continue;
+        const madd = errorClass === "madd_natural" ? buildMaddDetail(f, index, sp.wi) : void 0;
         outEvents.push({
           type: "checker",
           v: EVENT_SCHEMA_VERSION,
@@ -11146,11 +11183,100 @@ var Tilawa = (() => {
           timeMs: sp.end10 * 10,
           confidence: f.gate.probability,
           expected: index.phonemes.slice(w.start, w.end),
-          observed: f.observedTokens
+          observed: f.observedTokens,
+          ...madd && { madd }
         });
       }
     }
     return { findings: outFindings, events: outEvents };
+  }
+  function buildMaddDetail(f, index, wi) {
+    let maddClass = f.maddClass ?? 0;
+    if (maddClass <= 0 && index.holds) {
+      const w = index.words[wi];
+      if (w) {
+        const maddSlice = index.holds.madd.slice(w.start, w.end);
+        for (let k = 0; k < maddSlice.length; k++) {
+          const d = maddSlice.charCodeAt(k) - 48;
+          if (d > maddClass && d <= 7) maddClass = d;
+        }
+      }
+    }
+    const spec = MADD_HARAKAT[maddClass];
+    if (!spec) return void 0;
+    const ratio = f.holdDurationRatio;
+    if (typeof ratio !== "number" || !Number.isFinite(ratio)) return void 0;
+    const held = Math.round(Math.max(0, ratio * spec.min) * 10) / 10;
+    return {
+      held,
+      expected: { min: spec.min, max: spec.max },
+      direction: held > spec.max ? "long" : "short",
+      rule: spec.name
+    };
+  }
+  function clamp01(x) {
+    return Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0;
+  }
+  function buildLiveFrameEvent(ch, audioMs) {
+    const frameMs = ch.evidence.frameMs;
+    const phonemes = ch.evidence.phonemes.map((ph) => ({
+      p: ph.p,
+      startMs: ph.start * frameMs,
+      endMs: (ph.end + 1) * frameMs,
+      conf: clamp01(ph.conf)
+    }));
+    const n20 = ch.nFrames20ms;
+    let peakShadda = 0;
+    let peakGhunna = 0;
+    let peakMadd = 0;
+    let sumPause = 0;
+    let sumRec = 0;
+    let sumNonSpeech = 0;
+    if (n20 > 0) {
+      for (let t = 0; t < n20; t++) {
+        const o = t * 3;
+        const g = ch.prosodyHolds20ms[o] ?? 0;
+        const n = ch.prosodyHolds20ms[o + 1] ?? 0;
+        const m = ch.prosodyHolds20ms[o + 2] ?? 0;
+        if (g > peakShadda) peakShadda = g;
+        if (n > peakGhunna) peakGhunna = n;
+        if (m > peakMadd) peakMadd = m;
+        sumPause += ch.vadProbs20ms[o] ?? 0;
+        sumRec += ch.vadProbs20ms[o + 1] ?? 0;
+        sumNonSpeech += ch.vadProbs20ms[o + 2] ?? 0;
+      }
+    }
+    const inv20 = n20 > 0 ? 1 / n20 : 0;
+    const n40 = Math.floor(ch.signalQuality40ms.length / 2);
+    let sumSnr = 0;
+    let sumClean = 0;
+    if (n40 > 0) {
+      for (let t = 0; t < n40; t++) {
+        sumSnr += ch.signalQuality40ms[t * 2] ?? 0;
+        sumClean += ch.signalQuality40ms[t * 2 + 1] ?? 0;
+      }
+    }
+    const inv40 = n40 > 0 ? 1 / n40 : 0;
+    return {
+      type: "live_frame",
+      v: EVENT_SCHEMA_VERSION,
+      audioMs,
+      phonemes,
+      holds: {
+        shadda: clamp01(peakShadda),
+        ghunna: clamp01(peakGhunna),
+        madd: clamp01(peakMadd)
+      },
+      vad: {
+        pause: clamp01(sumPause * inv20),
+        recitation: clamp01(sumRec * inv20),
+        nonSpeech: clamp01(sumNonSpeech * inv20)
+      },
+      signalQuality: {
+        snrNorm: Number.isFinite(sumSnr * inv40) ? sumSnr * inv40 : 0,
+        cleanProb: clamp01(sumClean * inv40)
+      }
+    };
   }
   function mapV6FindingToErrorClass(f) {
     const cls = f.errorClass;
@@ -11555,6 +11681,9 @@ var Tilawa = (() => {
         const emitted = [];
         for (const ch of outChunks) {
           appendChunkBuffers(ch);
+          if (policy.emitLiveFrames) {
+            emitted.push(...emit([buildLiveFrameEvent(ch, total20 * 20)]));
+          }
           emitted.push(...stepEvidence(ch.evidence));
         }
         if (verifier && pendingVet.length) {
@@ -11570,6 +11699,9 @@ var Tilawa = (() => {
         const emitted = [];
         for (const ch of tailChunks) {
           appendChunkBuffers(ch);
+          if (policy.emitLiveFrames) {
+            emitted.push(...emit([buildLiveFrameEvent(ch, total20 * 20)]));
+          }
           emitted.push(...stepEvidence(ch.evidence));
         }
         const teEnd = tracker.end();
@@ -12708,6 +12840,7 @@ var Tilawa = (() => {
         capabilities2 = event;
         return;
       }
+      if (event.type === "live_frame") return;
       const s = { seq: seq++, event };
       if (event.type === "checker") {
         checkerEvents.push(s);

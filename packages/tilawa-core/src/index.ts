@@ -31,6 +31,8 @@ export type {
   CheckerEvent,
   CheckerState,
   ErrorClass,
+  LiveFrameEvent,
+  LiveFramePhoneme,
   MaddDetail,
   MemorizationErrorClass,
   PositionCandidate,

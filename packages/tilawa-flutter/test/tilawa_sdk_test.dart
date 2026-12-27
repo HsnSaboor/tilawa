@@ -174,4 +174,47 @@ void main() {
     final due = TilawaEvent.parse(checker.replaceFirst('"occurrence":1', '"occurrence":1,"due":true')) as CheckerEvent;
     expect(due.due, isTrue);
   });
+
+  test('decodes live_frame, PositionEvent audioMs/speechMs/support, CheckerEvent.madd, and encodes startAt/emitLiveFrames', () async {
+    final tilawa = await Tilawa.create();
+    final session = await tilawa.startMemorization(
+      const Passage(surah: 1, fromAyah: 1, toAyah: 7),
+      policy: const SessionPolicy(
+        startAt: (surah: 1, ayah: 2, word: 1),
+        emitLiveFrames: true,
+      ),
+    );
+    final started = calls[1].arguments as Map;
+    expect(started['policy'], {
+      'startAt': {'surah': 1, 'ayah': 2, 'word': 1},
+      'emitLiveFrames': true,
+    });
+
+    const liveFrameJson =
+        '{"type":"live_frame","v":1,"audioMs":640,"phonemes":[{"p":"a","startMs":320,"endMs":400,"conf":0.91}],"holds":{"shadda":0.12,"ghunna":0.05,"madd":0.88},"vad":{"pause":0.04,"recitation":0.93,"nonSpeech":0.03},"signalQuality":{"snrNorm":0.78,"cleanProb":0.95}}';
+    const posWithStamps =
+        '{"type":"position","v":1,"timeMs":640,"audioMs":640,"speechMs":600,"referenceVersion":"ref-v6-45","expected":{"surah":1,"ayah":2,"word":2},"observed":[{"word":{"surah":1,"ayah":2,"word":2},"span":{"start":{"surah":1,"ayah":2,"word":2},"end":{"surah":1,"ayah":2,"word":2}},"confidence":0.95,"cost":0.1,"per":0.0,"support":{"matched":4,"covered":4,"length":4}}],"state":"locked"}';
+    const maddChecker =
+        '{"type":"checker","v":1,"id":"v6-pron-1","timeMs":1200,"state":"confirmed","errorClass":"madd_natural","location":{"surah":1,"ayah":7,"word":9},"confidence":0.9,"madd":{"held":2.2,"expected":{"min":4,"max":5},"direction":"short","rule":"muttasil"}}';
+
+    final lf = TilawaEvent.parse(liveFrameJson) as LiveFrameEvent;
+    expect(lf.audioMs, 640.0);
+    expect(lf.phonemes.single, (p: 'a', startMs: 320.0, endMs: 400.0, conf: 0.91));
+    expect(lf.holds, (shadda: 0.12, ghunna: 0.05, madd: 0.88));
+    expect(lf.vad, (pause: 0.04, recitation: 0.93, nonSpeech: 0.03));
+    expect(lf.signalQuality, (snrNorm: 0.78, cleanProb: 0.95));
+
+    final p = TilawaEvent.parse(posWithStamps) as PositionEvent;
+    expect(p.audioMs, 640.0);
+    expect(p.speechMs, 600.0);
+    expect(p.observed.single.support, (matched: 4, covered: 4, length: 4));
+
+    final c = TilawaEvent.parse(maddChecker) as CheckerEvent;
+    expect(c.madd?.held, 2.2);
+    expect(c.madd?.expected, (min: 4, max: 5));
+    expect(c.madd?.direction, 'short');
+    expect(c.madd?.rule, 'muttasil');
+
+    await session.dispose();
+  });
 }

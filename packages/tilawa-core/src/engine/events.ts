@@ -81,7 +81,8 @@ export interface PositionEvent {
   /**
    * Set on the locked event that starts a misfit hold. An open issue stays open only when its own edit makes the
    * heard words after it fit the anchor again; every other open issue ends `uncertain`, as on a lock drop. The
-   * checker's window stays so tokens heard after this are still judged.
+   * checker's window stays so tokens heard after this are still judged. `timeMs` is the held word's own time, not
+   * the time the hold began.
    */
   hold?: "start";
   /**
@@ -196,4 +197,25 @@ export interface CapabilityEvent {
   unsupported: ErrorClass[];
 }
 
-export type EngineEvent = PositionEvent | CheckerEvent | CapabilityEvent;
+export interface LiveFramePhoneme {
+  p: string;
+  startMs: number;
+  endMs: number;
+  conf: number;
+}
+
+/**
+ * Opt-in real-time acoustic frame emitted per 320 ms chunk when `SessionPolicy.emitLiveFrames` is `true`.
+ * Carries only the current chunk's decoded phonemes, prosody holds, VAD, and signal quality (O(1) per hop).
+ */
+export interface LiveFrameEvent {
+  type: "live_frame";
+  v: typeof EVENT_SCHEMA_VERSION;
+  audioMs: number;
+  phonemes: LiveFramePhoneme[];
+  holds: { shadda: number; ghunna: number; madd: number };
+  vad: { pause: number; recitation: number; nonSpeech: number };
+  signalQuality: { snrNorm: number; cleanProb: number };
+}
+
+export type EngineEvent = PositionEvent | CheckerEvent | CapabilityEvent | LiveFrameEvent;
