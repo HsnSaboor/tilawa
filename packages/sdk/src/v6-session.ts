@@ -1521,6 +1521,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     acquireMs: TRACKER_ACQUIRE_MS,
     refinements: policy.refinements,
     ...(passage && { passage }),
+    ...(policy.startAt && { start: policy.startAt }),
   });
   const checker = createChecker(index, {
     phrases,

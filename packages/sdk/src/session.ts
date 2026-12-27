@@ -36,6 +36,13 @@ export interface SessionPolicy {
    * defaults or a {@link PronunciationConfig} to filter classes. Default `false`.
    */
   pronunciation?: boolean | PronunciationConfig;
+  /**
+   * Memorization, with a declared passage: the word the take starts at, for a reciter already reading there - an app
+   * that switched pages after a jump opens the destination session at the word the jump was detected on. The tracker
+   * begins after that word and does not report it, so the words that follow are tracked in order instead of being
+   * re-acquired from the passage's opening. It must be inside the declared passage.
+   */
+  startAt?: WordRef;
 }
 
 export type { PronunciationConfig };
