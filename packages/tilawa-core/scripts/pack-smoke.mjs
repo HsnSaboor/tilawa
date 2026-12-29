@@ -32,7 +32,8 @@ const fail = (msg) => {
 
 try {
   // 1. Pack (prepack syncs the docs and rebuilds dist).
-  const [packed] = JSON.parse(npm(["pack", "--json", "--pack-destination", tmp], pkgDir));
+  const rawPacked = JSON.parse(npm(["pack", "--json", "--pack-destination", tmp], pkgDir));
+  const packed = Array.isArray(rawPacked) ? rawPacked[0] : Object.values(rawPacked)[0];
   const tarball = join(tmp, packed.filename);
   const files = packed.files.map((f) => f.path).sort();
   const allowed = /^(dist\/.+\.(js|d\.ts|json)|assets\/(ref-v6-45|phrases-v1)\.json|README\.md|LICENSE|NOTICE\.md|CHANGELOG\.md|package\.json)$/;

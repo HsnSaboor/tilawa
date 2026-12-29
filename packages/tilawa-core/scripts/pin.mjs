@@ -3,5 +3,5 @@
  * packages/core and packages/sdk. Bumping it is the deliberate step that promotes engine changes into the SDK.
  * REPO is recorded in src/engine/SOURCE.json (shipped in dist).
  */
-export const REPO = "github.com/yazinsai/tilawa";
-export const COMMIT = "a2983b9e456063efc74710fa41b92466d279f55f";
+export const REPO = "github.com/HsnSaboor/tilawa";
+export const COMMIT = "40b678c3e0de845204bea61224847c4009809c70";

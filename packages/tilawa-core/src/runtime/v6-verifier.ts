@@ -91,6 +91,8 @@ export interface V6VerificationFinding {
   observedToken?: string;
   /** True when a single-letter swap matched a different attested Quran word and was promoted to `wrong_word`. */
   lexicalWordSwap?: boolean;
+  /** Reference madd class (`1..7`, matching `MADD_HARAKAT`) when `errorClass === "madd_natural"`. */
+  maddClass?: number;
 }
 
 export interface V6Verifier {
@@ -378,8 +380,23 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
    *   joined into the next ayah, include `waslForms[wi]` (`we`).
    * - In pausal *waqf* (`isWaqf === true`): use exact `waqfForms[wi]` (plus ayah-final `base`, which is
    *   already pausal in `ref-v6`), preventing *wasl* expectations from causing false flags at stops.
+   * - A *hamzat al-wasl* is said only when starting on the word. `ref-v6` writes it on the first word of an ayah, so
+   *   without a pause before it (`isPhraseStart === false`) each form is also legal without it (*ar-raḥīmi l-ḥamdu*).
    */
   const legalFormsOf = (
+    index: ReferenceIndex,
+    wi: number,
+    isWaqf?: boolean,
+    isPhraseStart = false,
+  ): string[] => {
+    const forms = writtenFormsOf(index, wi, isWaqf, isPhraseStart);
+    if (isPhraseStart || !index.wordText?.[wi]?.startsWith("ٱ")) return forms;
+    const joined = forms.filter((f) => f[0] === "ء" && SHORT_VOWELS.has(f[1])).map((f) => f.slice(2));
+    // The lam of ٱللَّه is light after a kasra.
+    return [...new Set([...forms, ...joined, ...joined.filter((f) => f[0] === "ɫ").map((f) => "ل" + f.slice(1))])];
+  };
+
+  const writtenFormsOf = (
     index: ReferenceIndex,
     wi: number,
     isWaqf?: boolean,
@@ -449,6 +466,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
     features: V6GateFeatures,
     gateCfg: V6GateConfig,
     observedTokens: string,
+    maddClass?: number,
   ) => {
     const gate = evaluateV6Gate(errorClass, features, gateCfg);
     if (includePass || gate.state !== "pass") {
@@ -464,6 +482,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
         holdDurationRatio: features.holdDurationRatio,
         signalQuality: features.signalQuality,
         observedTokens,
+        ...(maddClass !== undefined && { maddClass }),
       });
     }
   };
@@ -1581,7 +1600,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
             verifierEditRatio: editRatio,
             declaredMode: span.declaredMode,
           };
-          pushIfEmit(findings, includePass, span.kind, span.wi, "shadda", features, gateCfg, observedTokens);
+          pushIfEmit(findings, includePass, span.kind, span.wi, "shadda", features, gateCfg, midObsTokens);
         }
         if (hasNasal) {
           const holdDurationRatio = Math.min(2.0, sumNasal / 10.0);
@@ -1596,7 +1615,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
             verifierEditRatio: editRatio,
             declaredMode: span.declaredMode,
           };
-          pushIfEmit(findings, includePass, span.kind, span.wi, "ghunna", features, gateCfg, observedTokens);
+          pushIfEmit(findings, includePass, span.kind, span.wi, "ghunna", features, gateCfg, midObsTokens);
         }
         if (maxMaddClass > 0) {
           // Expected hold-head mass (20ms frames): calibrated so clean studio medians sit near ~0.9-1.0
@@ -1628,7 +1647,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
             verifierEditRatio: editRatio,
             declaredMode: span.declaredMode,
           };
-          pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, observedTokens);
+          pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, midObsTokens, maxMaddClass);
         }
       }
 

@@ -79,8 +79,11 @@ interface SupportHistory {
 }
 
 export interface LocalSearch {
-  /** Consume one observed phoneme. */
-  step(p: string): void;
+  /**
+   * Consume one observed phoneme. `speech` false (a breath: a low-confidence token after a pause) lets it only be
+   * an insertion: it never consumes reference, so silence cannot walk the run through words it never heard.
+   */
+  step(p: string, speech?: boolean): void;
   position(): LocalPosition;
   support(word: number): WordSupport | undefined;
   endSupportHistory(): void;
@@ -221,7 +224,7 @@ export function createLocalSearch(
     keepHistory && at > 1 ? { word: index.wordAt(at - 2), matched: nMatched, covered: nCovered, earlier } : earlier;
 
   return {
-    step(p) {
+    step(p, speech = true) {
       const n = cost.length;
       const base = cost[best - lo];
       // refinements.passageWindow: from inside the declared passage, no jump lands past its end.
@@ -251,7 +254,7 @@ export function createLocalSearch(
         let bph = previousCovered[i];
         let earlier = history[i];
 
-        if (i > 0) {
+        if (i > 0 && speech) {
           const s = subCost(ref[at - 1], p) + entry(at - 1);
           const edit = ref[at - 1] === p ? 0 : 1;
           // Consuming a word's first phoneme starts counting that word's matches afresh.
