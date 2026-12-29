@@ -193,4 +193,25 @@ export interface CapabilityEvent {
   unsupported: ErrorClass[];
 }
 
-export type EngineEvent = PositionEvent | CheckerEvent | CapabilityEvent;
+export interface LiveFramePhoneme {
+  p: string;
+  startMs: number;
+  endMs: number;
+  conf: number;
+}
+
+/**
+ * Opt-in real-time acoustic frame emitted per 320 ms chunk when `SessionPolicy.emitLiveFrames` is `true`.
+ * Carries only the current chunk's decoded phonemes, prosody holds, VAD, and signal quality (O(1) per hop).
+ */
+export interface LiveFrameEvent {
+  type: "live_frame";
+  v: typeof EVENT_SCHEMA_VERSION;
+  audioMs: number;
+  phonemes: LiveFramePhoneme[];
+  holds: { shadda: number; ghunna: number; madd: number };
+  vad: { pause: number; recitation: number; nonSpeech: number };
+  signalQuality: { snrNorm: number; cleanProb: number };
+}
+
+export type EngineEvent = PositionEvent | CheckerEvent | CapabilityEvent | LiveFrameEvent;

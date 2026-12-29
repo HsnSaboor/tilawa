@@ -1,8 +1,9 @@
-/** Browser entry: onnxruntime-web (WASM SIMD / WebGPU), Cache API model storage, microphone capture. */
-import * as ort from "onnxruntime-web/all";
+/** Browser entry: the WASM-only onnxruntime-web build (no WebGPU/JSEP), Cache API model storage, microphone capture. */
+import * as ort from "onnxruntime-web/wasm";
 import type { EngineEvent } from "@tilawa/core";
 import { Resampler, Vad } from "./audio.js";
 import type { VadOptions } from "./audio.js";
+import { BlockCoalescer } from "./block-coalescer.js";
 import type { InferenceBackend, LoadedModel, Tensor } from "./model.js";
 import { fetchModel, fetchV6Verifier } from "./models.js";
 import type { ModelRegistry, ModelStorage, TierName } from "./models.js";
@@ -150,7 +151,12 @@ export async function startMicrophone(session: Session, o: MicrophoneOptions = {
   const tap = new AudioWorkletNode(ctx, "tilawa-tap");
   const resampler = new Resampler(ctx.sampleRate, 16000);
   const vad = o.vad === false ? null : new Vad(o.vad);
+  // Batch the worklet's 128-frame blocks into 120 ms pushes (RT-10): same audio, ~15x fewer messages and promises.
+  const coalescer = new BlockCoalescer();
   let pending: Promise<unknown> = Promise.resolve();
+  const pushBlock = (block: Float32Array) => {
+    pending = session.pushAudio(block, 16000).then((events) => events.length && o.onEvents?.(events), o.onError);
+  };
   let levelAcc = 0, levelN = 0;
   tap.port.onmessage = (ev: MessageEvent<Float32Array>) => {
     const raw = ev.data;
@@ -163,7 +169,8 @@ export async function startMicrophone(session: Session, o: MicrophoneOptions = {
     const pcm = resampler.push(raw);
     const gated = vad ? vad.push(pcm) : pcm;
     if (!gated.length) return;
-    pending = session.pushAudio(gated, 16000).then((events) => events.length && o.onEvents?.(events), o.onError);
+    const batch = coalescer.push(gated);
+    if (batch) pushBlock(batch);
   };
   source.connect(tap);
   const mute = ctx.createGain();
@@ -178,6 +185,8 @@ export async function startMicrophone(session: Session, o: MicrophoneOptions = {
       tap.port.onmessage = null;
       stream.getTracks().forEach((t) => t.stop());
       await ctx.close();
+      const tail = coalescer.flush();
+      if (tail) pushBlock(tail);
       await pending;
       const events = await session.end();
       if (events.length) o.onEvents?.(events);

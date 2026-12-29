@@ -91,6 +91,8 @@ export interface V6VerificationFinding {
   observedToken?: string;
   /** True when a single-letter swap matched a different attested Quran word and was promoted to `wrong_word`. */
   lexicalWordSwap?: boolean;
+  /** Reference madd class (`1..7`, matching `MADD_HARAKAT`) when `errorClass === "madd_natural"`. */
+  maddClass?: number;
 }
 
 export interface V6Verifier {
@@ -449,6 +451,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
     features: V6GateFeatures,
     gateCfg: V6GateConfig,
     observedTokens: string,
+    maddClass?: number,
   ) => {
     const gate = evaluateV6Gate(errorClass, features, gateCfg);
     if (includePass || gate.state !== "pass") {
@@ -464,6 +467,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
         holdDurationRatio: features.holdDurationRatio,
         signalQuality: features.signalQuality,
         observedTokens,
+        ...(maddClass !== undefined && { maddClass }),
       });
     }
   };
@@ -1628,7 +1632,7 @@ export function createV6Verifier(manifest: V6VerifierManifest, backend: Inferenc
             verifierEditRatio: editRatio,
             declaredMode: span.declaredMode,
           };
-          pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, observedTokens);
+          pushIfEmit(findings, includePass, span.kind, span.wi, "madd_natural", features, gateCfg, observedTokens, maxMaddClass);
         }
       }
 

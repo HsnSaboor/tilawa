@@ -13,8 +13,25 @@ interface OrtSession {
   release?(): Promise<void>;
 }
 
+/**
+ * Session options for every backend, named so each one is a decision rather than drift from ONNX Runtime's defaults.
+ * Shapes are fixed for the life of a model, and the session queue already serialises inference.
+ */
+export const ORT_SESSION_OPTIONS = Object.freeze({
+  /** Offline optimisation of the fixed streaming graph: fold, fuse and constant-fold once at creation. */
+  graphOptimizationLevel: "all" as const,
+  /** One inference at a time: callers queue on the session anyway, and parallel nodes only add wasm contention. */
+  executionMode: "sequential" as const,
+  /** Repeated same-shape runs reuse the CPU arena instead of re-allocating it every window. */
+  enableCpuMemArena: true,
+  /** Fixed shapes: one memory pattern serves every run. */
+  enableMemPattern: true,
+  /** No profile: it writes a file and costs time on a device we are trying to keep cheap. */
+  enableProfiling: false,
+});
+
 export async function ortBackend(ort: OrtModule, model: string | Uint8Array, name: string, options: Record<string, unknown> = {}): Promise<InferenceBackend> {
-  const session = await ort.InferenceSession.create(model, { graphOptimizationLevel: "all", ...options });
+  const session = await ort.InferenceSession.create(model, { ...ORT_SESSION_OPTIONS, ...options });
   return {
     name,
     async run(feeds) {

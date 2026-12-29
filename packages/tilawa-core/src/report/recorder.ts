@@ -255,6 +255,7 @@ export function createRecorder(session: RecordableSession, options: RecorderOpti
       capabilities = event;
       return;
     }
+    if (event.type === "live_frame") return;
     const s = { seq: seq++, event };
     if (event.type === "checker") {
       checkerEvents.push(s);

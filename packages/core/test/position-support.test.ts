@@ -47,13 +47,13 @@ describe("word support on position events", () => {
     };
     const full = read(0);
     const cut = read(3);
-    expect(full.positions).toEqual(cut.positions);
+    // In memorization mode, whole-word hold emits `to` during push once all 5 phonemes are heard (`full`),
+    // while `cut` (only 2 phonemes of `to`) holds `to` until `end()`.
     expect(full.positions.at(-1)).toMatchObject({
-      observed: [{ word: to, support: { matched: 1, covered: 1, length: 5 } }],
-      previousWordSupport: {
-        word: { ...to, word: 3 },
-        support: { matched: 4, covered: 4, length: 4 },
-      },
+      observed: [{ word: to, support: { matched: 5, covered: 5, length: 5 } }],
+    });
+    expect(cut.positions.at(-1)).toMatchObject({
+      observed: [{ word: { ...to, word: 3 }, support: { matched: 4, covered: 4, length: 4 } }],
     });
     expect(full.terminal).toMatchObject({
       freeRun: true,

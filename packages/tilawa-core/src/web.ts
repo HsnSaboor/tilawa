@@ -1,11 +1,12 @@
-/** `@tilawa/core/web`: onnxruntime-web (WASM SIMD), Cache API storage, microphone capture. */
-import * as ort from "onnxruntime-web/all";
+/** `@tilawa/core/web`: the WASM-only onnxruntime-web build (no WebGPU/JSEP), Cache API storage, microphone capture. */
+import * as ort from "onnxruntime-web/wasm";
 import { fetchModel, fetchV6Verifier, memoryStorage, verifierKey } from "./runtime/models.js";
 import type { ModelStorage } from "./runtime/models.js";
 import { cacheStorage, loadWebModel as loadRuntimeWebModel } from "./runtime/web.js";
 import type { WebModelOptions, WebProvider } from "./runtime/web.js";
 import { MODEL_REGISTRY } from "./registry.js";
 import { Resampler, Vad } from "./runtime/audio.js";
+import { BlockCoalescer } from "./block-coalescer.js";
 import { MicrophoneError, SessionEndedError } from "./errors.js";
 import { createTilawaWith, fetchReference, holding, tierKey } from "./tilawa.js";
 import type { Microphone, MicrophoneOptions, Platform, PreparedMicrophone, Tilawa, TilawaOptions } from "./tilawa.js";
@@ -202,12 +203,17 @@ function attachMicrophone(ctx: AudioContext, stream: MediaStream, session: Tilaw
   const tap = new AudioWorkletNode(ctx, "tilawa-tap");
   const resampler = new Resampler(ctx.sampleRate, 16000);
   const vad = vadOptions === false ? null : new Vad(vadOptions);
+  // Batch the worklet's 128-frame blocks into 120 ms pushes (RT-10): same audio, ~15x fewer messages and promises.
+  const coalescer = new BlockCoalescer();
   const mute = ctx.createGain();
   mute.gain.value = 0;
   source.connect(tap);
   tap.connect(mute).connect(ctx.destination);
 
   let pending: Promise<unknown> = Promise.resolve();
+  const pushBlock = (block: Float32Array) => {
+    pending = session.pushAudio(block, 16000).then((events) => events.length && o.onEvents?.(events), onError);
+  };
   let levelAcc = 0, levelN = 0;
   let stopped = false;
 
@@ -230,7 +236,8 @@ function attachMicrophone(ctx: AudioContext, stream: MediaStream, session: Tilaw
     const pcm = resampler.push(raw);
     const gated = vad ? vad.push(pcm) : pcm;
     if (!gated.length) return;
-    pending = session.pushAudio(gated, 16000).then((events) => events.length && o.onEvents?.(events), onError);
+    const batch = coalescer.push(gated);
+    if (batch) pushBlock(batch);
   };
   const hooks = internals.get(session);
   hooks?.setVad(!!vad);
@@ -242,6 +249,8 @@ function attachMicrophone(ctx: AudioContext, stream: MediaStream, session: Tilaw
     },
     async stop() {
       stopTracks();
+      const tail = coalescer.flush();
+      if (tail && session.state === "active") pushBlock(tail);
       await pending;
       if (session.state === "disposed") return [];
       const events = await session.end();

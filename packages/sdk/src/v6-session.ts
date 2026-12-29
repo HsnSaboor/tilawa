@@ -15,6 +15,7 @@
 
 import {
   EVENT_SCHEMA_VERSION,
+  MADD_HARAKAT,
   PosteriorFrames,
   TRACKER_ACQUIRE_MS,
   alignWordsCtc40ms,
@@ -32,6 +33,8 @@ import type {
   CheckerEvent,
   EngineEvent,
   ErrorClass,
+  LiveFrameEvent,
+  MaddDetail,
   PhonemeEvidence,
   PhraseAsset,
   ReferenceIndex,
@@ -1386,6 +1389,7 @@ async function verifyV6PronunciationNode(opts: {
     if (f.gate.state === "confirmed" || f.gate.state === "uncertain") {
       const errorClass = mapV6FindingToErrorClass(f);
       if (allowedClasses && !allowedClasses.has(errorClass)) continue;
+      const madd = errorClass === "madd_natural" ? buildMaddDetail(f, index, sp.wi) : undefined;
       outEvents.push({
         type: "checker",
         v: EVENT_SCHEMA_VERSION,
@@ -1397,10 +1401,105 @@ async function verifyV6PronunciationNode(opts: {
         confidence: f.gate.probability,
         expected: index.phonemes.slice(w.start, w.end),
         observed: f.observedTokens,
+        ...(madd && { madd }),
       });
     }
   }
   return { findings: outFindings, events: outEvents };
+}
+
+export function buildMaddDetail(f: V6VerificationFinding, index: ReferenceIndex, wi: number): MaddDetail | undefined {
+  let maddClass = f.maddClass ?? 0;
+  if (maddClass <= 0 && index.holds) {
+    const w = index.words[wi];
+    if (w) {
+      const maddSlice = index.holds.madd.slice(w.start, w.end);
+      for (let k = 0; k < maddSlice.length; k++) {
+        const d = maddSlice.charCodeAt(k) - 48;
+        if (d > maddClass && d <= 7) maddClass = d;
+      }
+    }
+  }
+  const spec = MADD_HARAKAT[maddClass];
+  if (!spec) return undefined;
+  const ratio = f.holdDurationRatio;
+  if (typeof ratio !== "number" || !Number.isFinite(ratio)) return undefined;
+  const held = Math.round(Math.max(0, ratio * spec.min) * 10) / 10;
+  return {
+    held,
+    expected: { min: spec.min, max: spec.max },
+    direction: held > spec.max ? "long" : "short",
+    rule: spec.name,
+  };
+}
+
+function clamp01(x: number): number {
+  return Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0;
+}
+
+function buildLiveFrameEvent(ch: V6StreamChunk, audioMs: number): LiveFrameEvent {
+  const frameMs = ch.evidence.frameMs;
+  const phonemes = ch.evidence.phonemes.map((ph) => ({
+    p: ph.p,
+    startMs: ph.start * frameMs,
+    endMs: (ph.end + 1) * frameMs,
+    conf: clamp01(ph.conf),
+  }));
+
+  const n20 = ch.nFrames20ms;
+  let peakShadda = 0;
+  let peakGhunna = 0;
+  let peakMadd = 0;
+  let sumPause = 0;
+  let sumRec = 0;
+  let sumNonSpeech = 0;
+  if (n20 > 0) {
+    for (let t = 0; t < n20; t++) {
+      const o = t * 3;
+      const g = ch.prosodyHolds20ms[o] ?? 0;
+      const n = ch.prosodyHolds20ms[o + 1] ?? 0;
+      const m = ch.prosodyHolds20ms[o + 2] ?? 0;
+      if (g > peakShadda) peakShadda = g;
+      if (n > peakGhunna) peakGhunna = n;
+      if (m > peakMadd) peakMadd = m;
+      sumPause += ch.vadProbs20ms[o] ?? 0;
+      sumRec += ch.vadProbs20ms[o + 1] ?? 0;
+      sumNonSpeech += ch.vadProbs20ms[o + 2] ?? 0;
+    }
+  }
+  const inv20 = n20 > 0 ? 1 / n20 : 0;
+
+  const n40 = Math.floor(ch.signalQuality40ms.length / 2);
+  let sumSnr = 0;
+  let sumClean = 0;
+  if (n40 > 0) {
+    for (let t = 0; t < n40; t++) {
+      sumSnr += ch.signalQuality40ms[t * 2] ?? 0;
+      sumClean += ch.signalQuality40ms[t * 2 + 1] ?? 0;
+    }
+  }
+  const inv40 = n40 > 0 ? 1 / n40 : 0;
+
+  return {
+    type: "live_frame",
+    v: EVENT_SCHEMA_VERSION,
+    audioMs,
+    phonemes,
+    holds: {
+      shadda: clamp01(peakShadda),
+      ghunna: clamp01(peakGhunna),
+      madd: clamp01(peakMadd),
+    },
+    vad: {
+      pause: clamp01(sumPause * inv20),
+      recitation: clamp01(sumRec * inv20),
+      nonSpeech: clamp01(sumNonSpeech * inv20),
+    },
+    signalQuality: {
+      snrNorm: Number.isFinite(sumSnr * inv40) ? sumSnr * inv40 : 0,
+      cleanProb: clamp01(sumClean * inv40),
+    },
+  };
 }
 
 export async function verifyV6PronunciationTimeline(opts: {
@@ -1536,6 +1635,7 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
     acquireMs: TRACKER_ACQUIRE_MS,
     refinements: policy.refinements,
     ...(passage && { passage }),
+    ...(policy.startAt && { start: policy.startAt }),
   });
   const checker = createChecker(index, {
     phrases,
@@ -1950,6 +2050,9 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
         const emitted: EngineEvent[] = [];
         for (const ch of outChunks) {
           appendChunkBuffers(ch);
+          if (policy.emitLiveFrames) {
+            emitted.push(...emit([buildLiveFrameEvent(ch, total20 * 20)]));
+          }
           emitted.push(...stepEvidence(ch.evidence));
         }
         if (verifier && pendingVet.length) {
@@ -1966,6 +2069,9 @@ export function createV6Session(opts: CreateV6SessionOptions): Session {
         const emitted: EngineEvent[] = [];
         for (const ch of tailChunks) {
           appendChunkBuffers(ch);
+          if (policy.emitLiveFrames) {
+            emitted.push(...emit([buildLiveFrameEvent(ch, total20 * 20)]));
+          }
           emitted.push(...stepEvidence(ch.evidence));
         }
         const teEnd = tracker.end();
